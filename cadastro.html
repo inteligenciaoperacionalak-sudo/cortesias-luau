@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cadastro · Luau Tôa Tôa</title>
+<link rel="stylesheet" href="comum.css">
+</head>
+<body>
+<header class="topo"></header>
+<div class="faixa"></div>
+<main class="estreito"><div class="cartao"><p>Carregando…</p></div></main>
+<script src="comum.js"></script>
+<script>
+montarTopo("Cadastro da cortesia", "");
+const token = (new URLSearchParams(location.search).get("c") || "").toUpperCase();
+let link = null, docInfo = null;
+
+function mostrar(html) { $("main").innerHTML = html; }
+function erroFinal(msg) {
+  mostrar(`<div class="cartao"><h2>Ops</h2><div class="aviso erro">${esc(msg)}</div><p class="pequeno">Se acha que é engano, fale com quem te enviou o link.</p></div>`);
+}
+function cabecalho() {
+  const beneficio = link.tipo === "premium"
+    ? `<b>Vip Premium</b> — entrada 100% gratuita`
+    : `<b>Vip normal</b> — entrada pagando só <b>R$ ${link.taxa}</b> de taxa de manutenção, na portaria`;
+  return `<div class="cartao marinho"><h2>Luau Tôa Tôa · sexta ${esc(link.luau_fmt)}</h2><p>${beneficio}.</p><p class="pequeno" style="color:var(--areia);opacity:.85">Esta cortesia vale só para esse Luau e para uma pessoa. Na portaria, apresente o documento que você usar aqui.</p></div>`;
+}
+
+function passo1() {
+  mostrar(cabecalho() + `
+    <div class="cartao">
+      <div class="passo"><div class="num">1</div><h3 style="margin:0">Seu documento</h3></div>
+      <p class="pequeno">Digite o CPF ou o número do RG. Se você já tem cadastro, seus dados aparecem preenchidos.</p>
+      <label>CPF ou RG</label>
+      <input id="doc" inputmode="text" autocomplete="off" placeholder="000.000.000-00 ou RG">
+      <div id="erro" class="aviso erro oculto"></div>
+      <button class="botao largo amarelo" id="continuar" style="margin-top:12px">Continuar</button>
+    </div>`);
+  mascaraDoc($("#doc"));
+  $("#doc").focus();
+  const cont = async () => {
+    const erro = $("#erro"); erro.classList.add("oculto");
+    $("#continuar").disabled = true;
+    try {
+      docInfo = await api("/link/" + token + "/consultar", { method: "POST", body: { documento: $("#doc").value } });
+      passo2();
+    } catch (e) { erro.textContent = e.message; erro.classList.remove("oculto"); $("#continuar").disabled = false; }
+  };
+  $("#continuar").onclick = cont;
+  $("#doc").addEventListener("keydown", (ev) => { if (ev.key === "Enter") cont(); });
+}
+
+function passo2() {
+  const d = docInfo;
+  mostrar(cabecalho() + `
+    <div class="cartao">
+      <div class="passo"><div class="num">2</div><h3 style="margin:0">Seus dados</h3></div>
+      ${d.encontrado ? `<div class="aviso ok">Achamos seu cadastro. Confira se está tudo certo.</div>` : ""}
+      <label>${esc(d.tipo_doc)}</label>
+      <div class="doc-grande">${esc(d.tipo_doc === "CPF" ? fmtDoc({ tipo: "CPF", numero: d.documento }) : d.documento)}</div>
+      <label>Nome completo</label>
+      <input id="nome" value="${esc(d.nome || "")}" autocomplete="name" maxlength="80">
+      <label>WhatsApp</label>
+      <input id="tel" type="tel" inputmode="numeric" value="${esc(d.telefone ? fmtTel(d.telefone) : "")}" placeholder="(73) 99999-9999">
+      <label>Data de nascimento</label>
+      <input id="nasc" type="date" value="${esc(d.nascimento || "")}" min="1900-01-01" max="${new Date().toISOString().slice(0, 10)}">
+      ${link.pede_observacao ? `<label>Por que você tem acesso ao Vip? (obrigatório)</label>
+      <textarea id="obs" maxlength="200" placeholder="Ex.: sou guia de turismo da agência X / parceiro hotel Y"></textarea>` : ""}
+      <div id="erro" class="aviso erro oculto"></div>
+      <button class="botao largo amarelo" id="concluir" style="margin-top:12px">Concluir cadastro</button>
+      <p class="centro pequeno" style="margin-top:10px"><a href="#" id="voltar">corrigir o documento</a></p>
+    </div>`);
+  mascaraTel($("#tel"));
+  $("#voltar").onclick = (ev) => { ev.preventDefault(); passo1(); };
+  $("#concluir").onclick = async () => {
+    const erro = $("#erro"); erro.classList.add("oculto");
+    $("#concluir").disabled = true;
+    try {
+      const r = await api("/link/" + token + "/cadastro", { method: "POST", body: { documento: d.documento, nome: $("#nome").value, telefone: $("#tel").value, nascimento: $("#nasc").value, observacao: $("#obs") ? $("#obs").value : "" } });
+      concluido(r);
+    } catch (e) { erro.textContent = e.message; erro.classList.remove("oculto"); $("#concluir").disabled = false; }
+  };
+}
+
+function concluido(r) {
+  mostrar(`
+    <div class="cartao marinho centro">
+      <h2 style="font-size:24px">Pronto, ${esc(r.nome.split(" ")[0])}!</h2>
+      <p>Seu nome está na lista do <b style="color:var(--amarelo)">Luau de sexta ${esc(r.luau_fmt)}</b>.</p>
+      <p><span class="selo ${r.tipo}">${esc(r.tipo_nome)}</span></p>
+      <p style="margin-top:14px">${r.tipo === "premium" ? "Entrada 100% gratuita." : "Na portaria você paga <b>R$ " + r.taxa + "</b> de taxa de manutenção e entra."}</p>
+      <p>Apresente seu <b>${esc(r.documento.tipo)}</b> na portaria: <span class="mono">${esc(fmtDoc(r.documento))}</span></p>
+      <p class="pequeno" style="color:var(--areia);opacity:.85;margin-top:14px">A cortesia vale só para esse Luau e só para você. Se não for, ela perde a validade.</p>
+    </div>`);
+}
+
+(async () => {
+  if (!token) return erroFinal("Este link não é válido.");
+  try {
+    link = await api("/link/" + token);
+    $("#topoSub").textContent = link.empresa || "";
+    if (link.status === "usado") return erroFinal("Este link já foi usado.");
+    if (link.status === "expirado") return erroFinal("Este link venceu. Peça um novo.");
+    passo1();
+  } catch (e) { erroFinal(e.message); }
+})();
+</script>
+</body>
+</html>

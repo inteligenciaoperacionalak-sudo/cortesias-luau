@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Coordenador Comercial · Cortesias do Luau</title>
+<link rel="stylesheet" href="comum.css">
+</head>
+<body>
+<header class="topo"></header>
+<div class="faixa"></div>
+<main class="estreito"></main>
+<script src="comum.js"></script>
+<script>
+montarTopo("Coordenador Comercial", "");
+let estado = null, tipo = "premium";
+
+async function carregar() { estado = await api("/hugo"); render(); }
+function render() {
+  const e = estado;
+  $("#topoSub").textContent = "Luau de sexta " + e.luau_fmt;
+  const premium = e.links.filter((l) => l.tipo === "premium").length, normal = e.links.length - premium;
+  $("main").innerHTML = `
+    <div class="cards">
+      <div class="card"><div class="n">${e.gerados}</div><div class="r">links gerados esta semana</div></div>
+      <div class="card"><div class="n">${e.usados}</div><div class="r">cadastros concluídos</div></div>
+      <div class="card"><div class="n" style="font-size:16px;padding-top:6px">${premium} Premium · ${normal} normal</div><div class="r">vencem sábado 5h</div></div>
+    </div>
+    <div class="cartao">
+      <h2>Enviar link de cadastro</h2>
+      <p class="pequeno">Para o Luau de <b>${e.luau_fmt}</b>. Cada link vale uma vez e vence sábado às 5h. No cadastro a pessoa escreve por que tem acesso ao Vip.</p>
+      <label>Tipo</label>
+      <div class="linha">
+        <button class="botao ${tipo === "premium" ? "amarelo" : "leve"}" data-tipo="premium">Vip Premium · entrada grátis</button>
+        <button class="botao ${tipo === "normal" ? "laranja" : "leve"}" data-tipo="normal">Vip normal · R$ 40 na portaria</button>
+      </div>
+      <label>WhatsApp da pessoa</label>
+      <input id="tel" type="tel" inputmode="numeric" placeholder="(73) 99999-9999">
+      <label>Anotação (opcional — ex.: guia agência X, parceiro hotel Y)</label>
+      <input id="nota" maxlength="80">
+      <div id="erro" class="aviso erro oculto"></div>
+      <button class="botao largo" id="enviar" style="margin-top:12px">Gerar e abrir no WhatsApp</button>
+      <div id="reenviar" class="oculto"></div>
+    </div>
+    <div class="cartao">
+      <h3>Links desta semana</h3>
+      ${e.links.length ? `<ul class="lista">${e.links.map((l) => `
+        <li>
+          <div class="info"><div class="nome">${esc(fmtTel(l.telefone))} <span class="selo ${l.tipo}">${TIPO_NOME[l.tipo]}</span></div>
+          <div class="det">${esc(fmtDataHora(l.criado_em))}${l.nota ? " · " + esc(l.nota) : ""}${l.usado_em ? " · cadastrou " + esc(fmtDataHora(l.usado_em)) : ""}</div></div>
+          <span class="selo ${l.status}">${STATUS_NOME[l.status]}</span>
+          ${l.status === "enviado" ? `<button class="botao leve pequeno" data-reenviar="${l.token}" data-tel="${l.telefone}" data-tipo="${l.tipo}" data-origem="${l.origem}" data-luau="${l.luau}">Reenviar</button>` : ""}
+        </li>`).join("")}</ul>` : `<p class="pequeno">Nenhum link enviado ainda nesta semana.</p>`}
+    </div>
+    <p class="centro pequeno nao-imprime"><a href="index.html">voltar</a> · <a href="#" id="sair">sair deste aparelho</a></p>`;
+  mascaraTel($("#tel"));
+  $$("[data-tipo]").forEach((b) => b.onclick = () => { tipo = b.dataset.tipo; const t = $("#tel").value, n = $("#nota").value; render(); $("#tel").value = t; $("#nota").value = n; });
+  $("#enviar").onclick = enviar;
+  $("#tel").addEventListener("keydown", (ev) => { if (ev.key === "Enter") enviar(); });
+  $("#sair").onclick = (ev) => { ev.preventDefault(); sair(); };
+  $$("[data-reenviar]").forEach((b) => b.onclick = () => {
+    const link = { token: b.dataset.reenviar, tipo: b.dataset.tipo, origem: b.dataset.origem, luau: b.dataset.luau };
+    window.open(urlWhats(b.dataset.tel, mensagemWhats(link)), "_blank");
+  });
+}
+async function enviar() {
+  const erro = $("#erro"); erro.classList.add("oculto");
+  const btn = $("#enviar"); btn.disabled = true;
+  try {
+    const r = await api("/hugo/enviar", { method: "POST", body: { tipo, telefone: $("#tel").value, nota: $("#nota").value } });
+    const url = urlWhats(r.link.telefone, mensagemWhats(r.link));
+    const aba = window.open(url, "_blank");
+    toast("Link " + TIPO_NOME[tipo] + " gerado.");
+    await carregar();
+    if (!aba) { $("#reenviar").classList.remove("oculto"); $("#reenviar").innerHTML = `<a class="botao verde largo" style="margin-top:10px" href="${url}" target="_blank">Abrir no WhatsApp</a>`; }
+  } catch (e) { erro.textContent = e.message; erro.classList.remove("oculto"); btn.disabled = false; }
+}
+telaPin("hugo", carregar);
+</script>
+</body>
+</html>
