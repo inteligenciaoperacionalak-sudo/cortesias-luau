@@ -181,19 +181,51 @@ function renderBase() {
 // --------------------------------------------------------------------- Links
 function renderLinks() {
   const q = busca.replace(/\D/g, "");
-  const itens = D.links.filter((l) => !q || l.telefone.includes(q));
+  const itens = D.links.filter((l) => !q || (l.telefone || "").includes(q));
   $("#conteudo").innerHTML = `
     <div class="cartao">
+      <h2>Gerar link do administrativo</h2>
+      <p class="pequeno">Para o Luau de <b>${esc(D.luau_fmt)}</b>, origem "Administrativo". Vale uma vez e vence sábado às 5h. Número é opcional (só para abrir a mensagem no WhatsApp).</p>
+      <div class="linha">
+        <div><label>Tipo</label><select id="advTipo"><option value="premium">Vip Premium (grátis)</option><option value="normal">Vip normal (R$ 40 na portaria)</option></select></div>
+        <div><label>WhatsApp (opcional)</label><input id="advTel" type="tel" inputmode="numeric" placeholder="(73) 99999-9999"></div>
+        <div><label>Anotação (opcional)</label><input id="advNota" maxlength="80"></div>
+      </div>
+      <div id="advErro" class="aviso erro oculto"></div>
+      <div class="linha" style="margin-top:10px"><button class="botao amarelo" id="advCopiar">Gerar e copiar link</button><button class="botao verde" id="advWhats">Gerar e abrir no WhatsApp</button></div>
+      <div id="advBox" class="oculto"></div>
+    </div>
+    <div class="cartao">
       <div class="linha nao-imprime" style="align-items:center"><h2 style="margin:0">Links enviados</h2><button class="botao leve pequeno fixo" id="exportar">Exportar Excel</button></div>
-      <p class="pequeno">Cada link nasce com o telefone de destino, quem gerou e a hora. Palco vence sábado 8h; comercial vence sábado 5h.</p>
+      <p class="pequeno">Cada link registra quem gerou, a hora e, quando informado, o telefone de destino. Palco vence sábado 8h; comercial vence sábado 5h.</p>
       <div class="ferramentas nao-imprime"><input id="busca" placeholder="Buscar pelo telefone…" value="${esc(busca)}"></div>
       <div class="tabela-rolagem"><table>
         <thead><tr><th>Luau</th><th>Fonte</th><th>Tipo</th><th>Telefone</th><th>Anotação</th><th>Enviado em</th><th>Gerado por</th><th>Situação</th><th>Cadastro concluído</th></tr></thead>
-        <tbody>${itens.length ? itens.map((l) => `<tr><td>${esc(fmtData(l.luau))}</td><td><span class="selo ${l.origem}">${ORIGEM_NOME[l.origem]}</span></td><td><span class="selo ${l.tipo}">${esc(l.tipo_nome)}</span></td><td>${esc(fmtTel(l.telefone))}</td><td>${esc(l.nota || "")}</td><td>${esc(fmtDataHoraCompleta(l.criado_em))}</td><td>${esc(NOMES_PERFIL[l.gerado_por] || l.gerado_por)}</td><td><span class="selo ${l.status}">${STATUS_NOME[l.status]}</span></td><td>${esc(l.usado_em ? fmtDataHoraCompleta(l.usado_em) : "")}</td></tr>`).join("") : `<tr><td colspan="9" class="centro pequeno">Nenhum link.</td></tr>`}</tbody>
+        <tbody>${itens.length ? itens.map((l) => `<tr><td>${esc(fmtData(l.luau))}</td><td><span class="selo ${l.origem}">${ORIGEM_NOME[l.origem]}</span></td><td><span class="selo ${l.tipo}">${esc(l.tipo_nome)}</span></td><td>${l.telefone ? esc(fmtTel(l.telefone)) : "<span class=\"pequeno\">só copiado</span>"}</td><td>${esc(l.nota || "")}</td><td>${esc(fmtDataHoraCompleta(l.criado_em))}</td><td>${esc(NOMES_PERFIL[l.gerado_por] || l.gerado_por)}</td><td><span class="selo ${l.status}">${STATUS_NOME[l.status]}</span></td><td>${esc(l.usado_em ? fmtDataHoraCompleta(l.usado_em) : "")}${l.status === "enviado" && l.luau === D.luau ? ` <button class="botao leve pequeno nao-imprime" data-copiar="${l.token}">Copiar</button>` : ""}</td></tr>`).join("") : `<tr><td colspan="9" class="centro pequeno">Nenhum link.</td></tr>`}</tbody>
       </table></div>
     </div>`;
+  mascaraTel($("#advTel"));
+  const gerarAdm = async (whats) => {
+    const erro = $("#advErro"); erro.classList.add("oculto");
+    const tel = $("#advTel").value.replace(/\D/g, "");
+    if (whats && !tel) { erro.textContent = "Para abrir no WhatsApp, digite o número. Sem número, use \"Gerar e copiar link\"."; erro.classList.remove("oculto"); return; }
+    try {
+      const r = await api("/admin/enviar", { method: "POST", body: { tipo: $("#advTipo").value, telefone: $("#advTel").value, nota: $("#advNota").value } });
+      const token = r.link.token, telDest = r.link.telefone;
+      const url = telDest ? urlWhats(telDest, mensagemWhats(r.link)) : null;
+      let aba = null;
+      if (whats && url) aba = window.open(url, "_blank"); else await copiarTexto(linkCadastro(token), "Link copiado.");
+      await carregar();
+      const box = $("#advBox"); box.classList.remove("oculto");
+      box.innerHTML = `<div class="aviso ok" style="margin-top:10px">Link ${esc(r.link.tipo_nome)} gerado${telDest ? " para " + esc(fmtTel(telDest)) : ""}. Vale uma vez.</div><div class="linha"><button class="botao leve" id="advCopiarNovo">Copiar link</button>${url ? `<a class="botao verde" href="${url}" target="_blank">${aba ? "Abrir de novo no WhatsApp" : "Abrir no WhatsApp"}</a>` : ""}</div>`;
+      $("#advCopiarNovo").onclick = () => copiarTexto(linkCadastro(token), "Link copiado.");
+    } catch (e) { erro.textContent = e.message; erro.classList.remove("oculto"); }
+  };
+  $$("[data-copiar]").forEach((b) => b.onclick = () => copiarTexto(linkCadastro(b.dataset.copiar), "Link copiado."));
+  $("#advCopiar").onclick = () => gerarAdm(false);
+  $("#advWhats").onclick = () => gerarAdm(true);
   $("#busca").addEventListener("input", (ev) => { busca = ev.target.value; renderLinks(); });
-  $("#exportar").onclick = () => gerarXlsx("links-cortesias.xlsx", [{ nome: "Links", linhas: [["Luau", "Fonte", "Tipo", "Telefone", "Anotação", "Enviado em", "Gerado por", "Situação", "Vence em", "Cadastro concluído"], ...itens.map((l) => [fmtData(l.luau), ORIGEM_NOME[l.origem], l.tipo_nome, fmtTel(l.telefone), l.nota || "", fmtDataHoraCompleta(l.criado_em), NOMES_PERFIL[l.gerado_por] || l.gerado_por, STATUS_NOME[l.status], fmtDataHoraCompleta(l.expira_em), l.usado_em ? fmtDataHoraCompleta(l.usado_em) : ""])] }]);
+  $("#exportar").onclick = () => gerarXlsx("links-cortesias.xlsx", [{ nome: "Links", linhas: [["Luau", "Fonte", "Tipo", "Telefone", "Anotação", "Enviado em", "Gerado por", "Situação", "Vence em", "Cadastro concluído"], ...itens.map((l) => [fmtData(l.luau), ORIGEM_NOME[l.origem], l.tipo_nome, l.telefone ? fmtTel(l.telefone) : "só copiado", l.nota || "", fmtDataHoraCompleta(l.criado_em), NOMES_PERFIL[l.gerado_por] || l.gerado_por, STATUS_NOME[l.status], fmtDataHoraCompleta(l.expira_em), l.usado_em ? fmtDataHoraCompleta(l.usado_em) : ""])] }]);
 }
 
 // --------------------------------------------------------------------- Luaus
@@ -215,7 +247,7 @@ function renderLuaus() {
 }
 
 // ------------------------------------------------------------------ Registro
-const ACAO_NOME = { cadastro: "Cadastro pelo link", link_palco: "Link do palco", link_hugo: "Link comercial", liberar: "Liberação na portaria", desfazer: "Liberação desfeita", fechar_luau: "Luau fechado", cadastro_manual: "Cadastro manual", remover_da_lista: "Removido da lista", editar_pessoa: "Pessoa editada", status_pessoa: "Status alterado", cota_palco: "Cota do palco" };
+const ACAO_NOME = { cadastro: "Cadastro pelo link", link_palco: "Link do palco", link_hugo: "Link comercial", link_admin: "Link do administrativo", liberar: "Liberação na portaria", desfazer: "Liberação desfeita", fechar_luau: "Luau fechado", cadastro_manual: "Cadastro manual", remover_da_lista: "Removido da lista", editar_pessoa: "Pessoa editada", status_pessoa: "Status alterado", cota_palco: "Cota do palco" };
 function renderRegistro() {
   $("#conteudo").innerHTML = `
     <div class="cartao">

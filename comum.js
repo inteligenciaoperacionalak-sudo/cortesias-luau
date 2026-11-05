@@ -156,6 +156,14 @@ function mensagemWhats(link) {
   const origem = link.origem === "palco" ? "Você foi sorteado(a) no palco e ganhou" : "Você ganhou";
   return `${origem} uma cortesia *${TIPO_NOME[link.tipo]}* para o Luau Tôa Tôa de sexta-feira, ${data} — ${beneficio}.\n\nFaça seu cadastro neste link (vale uma vez só):\n${url}\n\nO link vence no sábado. Na portaria, apresente o documento que você usar no cadastro.`;
 }
+async function copiarTexto(texto, aviso = "Copiado.") {
+  try { await navigator.clipboard.writeText(texto); toast(aviso); return true; }
+  catch {
+    const ta = document.createElement("textarea"); ta.value = texto; document.body.appendChild(ta); ta.select();
+    try { document.execCommand("copy"); toast(aviso); return true; } catch { toast("Não consegui copiar. Selecione e copie manualmente.", true); return false; }
+    finally { ta.remove(); }
+  }
+}
 function urlWhats(telefone, texto) { return "https://wa.me/55" + String(telefone).replace(/\D/g, "") + "?text=" + encodeURIComponent(texto); }
 
 // Modal simples com formulário. campos: [{id, label, tipo, valor, opcoes, obrigatorio, placeholder}]; devolve objeto ou null

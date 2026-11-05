@@ -34,46 +34,58 @@ function render() {
         <button class="botao ${tipo === "premium" ? "amarelo" : "leve"}" data-tipo="premium">Vip Premium · entrada grátis</button>
         <button class="botao ${tipo === "normal" ? "laranja" : "leve"}" data-tipo="normal">Vip normal · R$ 40 na portaria</button>
       </div>
-      <label>WhatsApp da pessoa</label>
+      <label>WhatsApp da pessoa (opcional — só para abrir a mensagem pronta)</label>
       <input id="tel" type="tel" inputmode="numeric" placeholder="(73) 99999-9999">
       <label>Anotação (opcional — ex.: guia agência X, parceiro hotel Y)</label>
       <input id="nota" maxlength="80">
       <div id="erro" class="aviso erro oculto"></div>
-      <button class="botao largo" id="enviar" style="margin-top:12px">Gerar e abrir no WhatsApp</button>
+      <div class="linha" style="margin-top:12px">
+        <button class="botao amarelo" id="gerarCopiar">Gerar e copiar link</button>
+        <button class="botao verde" id="enviar">Gerar e abrir no WhatsApp</button>
+      </div>
       <div id="reenviar" class="oculto"></div>
     </div>
     <div class="cartao">
       <h3>Links desta semana</h3>
       ${e.links.length ? `<ul class="lista">${e.links.map((l) => `
         <li>
-          <div class="info"><div class="nome">${esc(fmtTel(l.telefone))} <span class="selo ${l.tipo}">${TIPO_NOME[l.tipo]}</span></div>
+          <div class="info"><div class="nome">${l.telefone ? esc(fmtTel(l.telefone)) : "<span class=\"pequeno\">só copiado, sem número</span>"} <span class="selo ${l.tipo}">${TIPO_NOME[l.tipo]}</span></div>
           <div class="det">${esc(fmtDataHora(l.criado_em))}${l.nota ? " · " + esc(l.nota) : ""}${l.usado_em ? " · cadastrou " + esc(fmtDataHora(l.usado_em)) : ""}</div></div>
           <span class="selo ${l.status}">${STATUS_NOME[l.status]}</span>
-          ${l.status === "enviado" ? `<button class="botao leve pequeno" data-reenviar="${l.token}" data-tel="${l.telefone}" data-tipo="${l.tipo}" data-origem="${l.origem}" data-luau="${l.luau}">Reenviar</button>` : ""}
+          ${l.status === "enviado" && l.telefone ? `<button class="botao leve pequeno" data-reenviar="${l.token}" data-tel="${l.telefone}" data-tipo="${l.tipo}" data-origem="${l.origem}" data-luau="${l.luau}">Reenviar</button>` : ""}${l.status === "enviado" ? `<button class="botao leve pequeno" data-copiar="${l.token}">Copiar link</button>` : ""}
         </li>`).join("")}</ul>` : `<p class="pequeno">Nenhum link enviado ainda nesta semana.</p>`}
     </div>
     <p class="centro pequeno nao-imprime"><a href="index.html">voltar</a> · <a href="#" id="sair">sair deste aparelho</a></p>`;
   mascaraTel($("#tel"));
   $$("[data-tipo]").forEach((b) => b.onclick = () => { tipo = b.dataset.tipo; const t = $("#tel").value, n = $("#nota").value; render(); $("#tel").value = t; $("#nota").value = n; });
-  $("#enviar").onclick = enviar;
-  $("#tel").addEventListener("keydown", (ev) => { if (ev.key === "Enter") enviar(); });
+  $("#enviar").onclick = () => enviar(true);
+  $("#gerarCopiar").onclick = () => enviar(false);
+  $("#tel").addEventListener("keydown", (ev) => { if (ev.key === "Enter") enviar(true); });
   $("#sair").onclick = (ev) => { ev.preventDefault(); sair(); };
+  $$("[data-copiar]").forEach((b) => b.onclick = () => copiarTexto(linkCadastro(b.dataset.copiar), "Link copiado."));
   $$("[data-reenviar]").forEach((b) => b.onclick = () => {
     const link = { token: b.dataset.reenviar, tipo: b.dataset.tipo, origem: b.dataset.origem, luau: b.dataset.luau };
     window.open(urlWhats(b.dataset.tel, mensagemWhats(link)), "_blank");
   });
 }
-async function enviar() {
+async function enviar(whats) {
   const erro = $("#erro"); erro.classList.add("oculto");
-  const btn = $("#enviar"); btn.disabled = true;
+  const telDig = $("#tel").value.replace(/\D/g, "");
+  if (whats && !telDig) { erro.textContent = "Para abrir no WhatsApp, digite o número. Sem número, use \"Gerar e copiar link\"."; erro.classList.remove("oculto"); return; }
+  $("#enviar").disabled = true; $("#gerarCopiar").disabled = true;
   try {
     const r = await api("/hugo/enviar", { method: "POST", body: { tipo, telefone: $("#tel").value, nota: $("#nota").value } });
-    const url = urlWhats(r.link.telefone, mensagemWhats(r.link));
-    const aba = window.open(url, "_blank");
+    const token = r.link.token, tel = r.link.telefone;
+    const url = tel ? urlWhats(tel, mensagemWhats(r.link)) : null;
+    let aba = null;
+    if (whats && url) aba = window.open(url, "_blank");
+    else await copiarTexto(linkCadastro(token), "Link copiado.");
     toast("Link " + TIPO_NOME[tipo] + " gerado.");
     await carregar();
-    if (!aba) { $("#reenviar").classList.remove("oculto"); $("#reenviar").innerHTML = `<a class="botao verde largo" style="margin-top:10px" href="${url}" target="_blank">Abrir no WhatsApp</a>`; }
-  } catch (e) { erro.textContent = e.message; erro.classList.remove("oculto"); btn.disabled = false; }
+    const box = $("#reenviar"); box.classList.remove("oculto");
+    box.innerHTML = `<div class="aviso ok" style="margin-top:10px">Link gerado${tel ? " para " + esc(fmtTel(tel)) : ""}. Vale uma vez.</div><div class="linha"><button class="botao leve" id="copiarNovo">Copiar link</button>${url ? `<a class="botao verde" href="${url}" target="_blank">${aba ? "Abrir de novo no WhatsApp" : "Abrir no WhatsApp"}</a>` : ""}</div>`;
+    $("#copiarNovo").onclick = () => copiarTexto(linkCadastro(token), "Link copiado.");
+  } catch (e) { erro.textContent = e.message; erro.classList.remove("oculto"); $("#enviar").disabled = false; $("#gerarCopiar").disabled = false; }
 }
 telaPin("hugo", carregar);
 </script>
