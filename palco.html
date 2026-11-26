@@ -11,6 +11,7 @@
 <div class="faixa"></div>
 <main class="estreito"></main>
 <script src="comum.js"></script>
+<script src="qrcode.js"></script>
 <script>
 montarTopo("Palco", "");
 let estado = null;
@@ -40,6 +41,7 @@ function render() {
       <div class="linha" style="margin-top:12px">
         <button class="botao amarelo" id="gerarCopiar" ${e.restantes ? "" : "disabled"}>${e.restantes ? "Gerar e copiar link" : "Cota da semana esgotada"}</button>
         <button class="botao verde" id="enviar" ${e.restantes ? "" : "disabled"}>Gerar e abrir no WhatsApp</button>
+        <button class="botao" id="gerarQr" ${e.restantes ? "" : "disabled"}>Gerar QR Code</button>
       </div>
       <div id="reenviar" class="oculto"></div>
     </div>
@@ -47,16 +49,18 @@ function render() {
       <h3>Links desta semana</h3>
       ${e.links.length ? `<ul class="lista">${e.links.map((l) => `
         <li>
-          <div class="info"><div class="nome">${l.telefone ? esc(fmtTel(l.telefone)) : "<span class=\"pequeno\">só copiado, sem número</span>"}</div>
+          <div class="info"><div class="nome">${destinoLink(l)}</div>
           <div class="det">${esc(fmtDataHora(l.criado_em))}${l.nota ? " · " + esc(l.nota) : ""}${l.usado_em ? " · cadastrou " + esc(fmtDataHora(l.usado_em)) : ""}</div></div>
           <span class="selo ${l.status}">${STATUS_NOME[l.status]}</span>
-          ${l.status === "enviado" && l.telefone ? `<button class="botao leve pequeno" data-reenviar="${l.token}" data-tel="${l.telefone}" data-tipo="${l.tipo}" data-origem="${l.origem}" data-luau="${l.luau}">Reenviar</button>` : ""}${l.status === "enviado" ? `<button class="botao leve pequeno" data-copiar="${l.token}">Copiar link</button>` : ""}
+          ${l.status === "enviado" && l.telefone ? `<button class="botao leve pequeno" data-reenviar="${l.token}" data-tel="${l.telefone}" data-tipo="${l.tipo}" data-origem="${l.origem}" data-luau="${l.luau}">Reenviar</button>` : ""}${l.status === "enviado" ? `<button class="botao leve pequeno" data-copiar="${l.token}">Copiar link</button><button class="botao leve pequeno" data-qr="${l.token}">Mostrar QR</button>` : ""}
         </li>`).join("")}</ul>` : `<p class="pequeno">Nenhum link enviado ainda nesta semana.</p>`}
     </div>
     <p class="centro pequeno nao-imprime"><a href="index.html">voltar</a> · <a href="#" id="sair">sair deste aparelho</a></p>`;
   mascaraTel($("#tel"));
   $("#enviar").onclick = () => enviar(true);
   $("#gerarCopiar").onclick = () => enviar(false);
+  $("#gerarQr").onclick = gerarQr;
+  $$("[data-qr]").forEach((b) => b.onclick = () => mostrarQr(estado.links.find((l) => l.token === b.dataset.qr), { aoFechar: carregar }));
   $("#tel").addEventListener("keydown", (ev) => { if (ev.key === "Enter") enviar(true); });
   $("#sair").onclick = (ev) => { ev.preventDefault(); sair(); };
   $$("[data-copiar]").forEach((b) => b.onclick = () => copiarTexto(linkCadastro(b.dataset.copiar), "Link copiado."));
@@ -83,6 +87,17 @@ async function enviar(whats) {
     box.innerHTML = `<div class="aviso ok" style="margin-top:10px">Link gerado${tel ? " para " + esc(fmtTel(tel)) : ""}. Vale uma vez.</div><div class="linha"><button class="botao leve" id="copiarNovo">Copiar link</button>${url ? `<a class="botao verde" href="${url}" target="_blank">${aba ? "Abrir de novo no WhatsApp" : "Abrir no WhatsApp"}</a>` : ""}</div>`;
     $("#copiarNovo").onclick = () => copiarTexto(linkCadastro(token), "Link copiado.");
   } catch (e) { erro.textContent = e.message; erro.classList.remove("oculto"); $("#enviar").disabled = false; $("#gerarCopiar").disabled = false; }
+}
+// QR Code: gera um link sem número e mostra na tela; conta na cota como os outros
+async function gerarQr() {
+  const erro = $("#erro"); if (erro) erro.classList.add("oculto");
+  try {
+    const r = await api("/palco/enviar", { method: "POST", body: { qr: true, nota: $("#nota") ? $("#nota").value : "" } });
+    await carregar();
+    mostrarQr(r.link, { titulo: "Sorteio do palco · restam " + r.restantes, proximo: r.restantes > 0 ? gerarQr : null, aoFechar: carregar });
+  } catch (e) {
+    if (erro) { erro.textContent = e.message; erro.classList.remove("oculto"); } else toast(e.message, true);
+  }
 }
 telaPin("palco", carregar);
 </script>

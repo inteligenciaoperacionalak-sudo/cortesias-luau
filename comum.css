@@ -111,6 +111,12 @@ tr:last-child td{border-bottom:0}
 .toast.erro{background:var(--vermelho);color:#fff}
 .modal-fundo{position:fixed;inset:0;background:rgba(20,28,77,.45);display:flex;align-items:center;justify-content:center;padding:14px;z-index:40}
 .modal{background:var(--branco);border-radius:var(--raio);padding:18px;max-width:520px;width:100%;max-height:90vh;overflow:auto}
+.qr-modal{text-align:center;max-width:440px}
+.qr-caixa{background:#fff;border:1px solid var(--borda);border-radius:var(--raio);padding:10px;margin:10px auto;width:min(80vw,340px);aspect-ratio:1;display:flex;align-items:center;justify-content:center}
+.qr-caixa svg{width:100%;height:100%;display:block}
+.qr-situacao{font-size:15px;color:var(--suave);min-height:22px}
+.qr-ok{font-size:120px;line-height:1;color:var(--verde)}
+.qr-modal .linha{justify-content:center}
 .hist{margin:6px 0 0;padding-left:18px;font-size:13px}
 .hist li{margin:2px 0}
 @media print{

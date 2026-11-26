@@ -12,6 +12,7 @@
 <main></main>
 <script src="comum.js"></script>
 <script src="xlsx.js"></script>
+<script src="qrcode.js"></script>
 <script>
 montarTopo("Administrativo", "");
 let D = null, aba = "lista", busca = "", filtroLista = "", filtroBase = "", luauVisto = null, expandido = new Set();
@@ -115,7 +116,7 @@ async function cadastroManual() {
     { id: "nome", label: "Nome completo", obrigatorio: true },
     { id: "telefone", label: "WhatsApp", obrigatorio: true, mascara: "tel", tipo: "tel" },
     { id: "nascimento", label: "Data de nascimento", tipo: "date", obrigatorio: true },
-    { id: "tipo", label: "Tipo", tipo: "select", valor: "premium", opcoes: [{ v: "premium", n: "Vip Premium (grátis)" }, { v: "normal", n: "Vip normal (R$ 40)" }] },
+    { id: "tipo", label: "Tipo", tipo: "select", valor: "premium", opcoes: [{ v: "premium", n: "Vip Premium (grátis)" }, { v: "normal", n: "Vip normal (R$ " + D.taxa + ")" }] },
     { id: "motivo", label: "Motivo", tipo: "textarea", obrigatorio: true, placeholder: "Por que está entrando sem link" },
   ], "Colocar na lista");
   if (!f) return;
@@ -187,12 +188,12 @@ function renderLinks() {
       <h2>Gerar link do administrativo</h2>
       <p class="pequeno">Para o Luau de <b>${esc(D.luau_fmt)}</b>, origem "Administrativo". Vale uma vez e vence sábado às 5h. Número é opcional (só para abrir a mensagem no WhatsApp).</p>
       <div class="linha">
-        <div><label>Tipo</label><select id="advTipo"><option value="premium">Vip Premium (grátis)</option><option value="normal">Vip normal (R$ 40 na portaria)</option></select></div>
+        <div><label>Tipo</label><select id="advTipo"><option value="premium">Vip Premium (grátis)</option><option value="normal">Vip normal (R$ ${D.taxa} na portaria)</option></select></div>
         <div><label>WhatsApp (opcional)</label><input id="advTel" type="tel" inputmode="numeric" placeholder="(73) 99999-9999"></div>
         <div><label>Anotação (opcional)</label><input id="advNota" maxlength="80"></div>
       </div>
       <div id="advErro" class="aviso erro oculto"></div>
-      <div class="linha" style="margin-top:10px"><button class="botao amarelo" id="advCopiar">Gerar e copiar link</button><button class="botao verde" id="advWhats">Gerar e abrir no WhatsApp</button></div>
+      <div class="linha" style="margin-top:10px"><button class="botao amarelo" id="advCopiar">Gerar e copiar link</button><button class="botao verde" id="advWhats">Gerar e abrir no WhatsApp</button><button class="botao" id="advQr">Gerar QR Code</button></div>
       <div id="advBox" class="oculto"></div>
     </div>
     <div class="cartao">
@@ -201,7 +202,7 @@ function renderLinks() {
       <div class="ferramentas nao-imprime"><input id="busca" placeholder="Buscar pelo telefone…" value="${esc(busca)}"></div>
       <div class="tabela-rolagem"><table>
         <thead><tr><th>Luau</th><th>Fonte</th><th>Tipo</th><th>Telefone</th><th>Anotação</th><th>Enviado em</th><th>Gerado por</th><th>Situação</th><th>Cadastro concluído</th></tr></thead>
-        <tbody>${itens.length ? itens.map((l) => `<tr><td>${esc(fmtData(l.luau))}</td><td><span class="selo ${l.origem}">${ORIGEM_NOME[l.origem]}</span></td><td><span class="selo ${l.tipo}">${esc(l.tipo_nome)}</span></td><td>${l.telefone ? esc(fmtTel(l.telefone)) : "<span class=\"pequeno\">só copiado</span>"}</td><td>${esc(l.nota || "")}</td><td>${esc(fmtDataHoraCompleta(l.criado_em))}</td><td>${esc(NOMES_PERFIL[l.gerado_por] || l.gerado_por)}</td><td><span class="selo ${l.status}">${STATUS_NOME[l.status]}</span></td><td>${esc(l.usado_em ? fmtDataHoraCompleta(l.usado_em) : "")}${l.status === "enviado" && l.luau === D.luau ? ` <button class="botao leve pequeno nao-imprime" data-copiar="${l.token}">Copiar</button>` : ""}</td></tr>`).join("") : `<tr><td colspan="9" class="centro pequeno">Nenhum link.</td></tr>`}</tbody>
+        <tbody>${itens.length ? itens.map((l) => `<tr><td>${esc(fmtData(l.luau))}</td><td><span class="selo ${l.origem}">${ORIGEM_NOME[l.origem]}</span></td><td><span class="selo ${l.tipo}">${esc(l.tipo_nome)}</span></td><td>${l.telefone ? esc(fmtTel(l.telefone)) : l.via_qr ? "<span class=\"pequeno\">via QR Code</span>" : "<span class=\"pequeno\">só copiado</span>"}</td><td>${esc(l.nota || "")}</td><td>${esc(fmtDataHoraCompleta(l.criado_em))}</td><td>${esc(NOMES_PERFIL[l.gerado_por] || l.gerado_por)}</td><td><span class="selo ${l.status}">${STATUS_NOME[l.status]}</span></td><td>${esc(l.usado_em ? fmtDataHoraCompleta(l.usado_em) : "")}${l.status === "enviado" && l.luau === D.luau ? ` <button class="botao leve pequeno nao-imprime" data-copiar="${l.token}">Copiar</button> <button class="botao leve pequeno nao-imprime" data-qr="${l.token}">QR</button>` : ""}</td></tr>`).join("") : `<tr><td colspan="9" class="centro pequeno">Nenhum link.</td></tr>`}</tbody>
       </table></div>
     </div>`;
   mascaraTel($("#advTel"));
@@ -224,6 +225,17 @@ function renderLinks() {
   $$("[data-copiar]").forEach((b) => b.onclick = () => copiarTexto(linkCadastro(b.dataset.copiar), "Link copiado."));
   $("#advCopiar").onclick = () => gerarAdm(false);
   $("#advWhats").onclick = () => gerarAdm(true);
+  // QR Code: gera um link sem número, do tipo escolhido, e mostra na tela
+  const gerarQrAdm = async (tipoQr) => {
+    const erro = $("#advErro"); if (erro) erro.classList.add("oculto");
+    try {
+      const r = await api("/admin/enviar", { method: "POST", body: { tipo: tipoQr, qr: true, nota: $("#advNota") ? $("#advNota").value : "" } });
+      await carregar();
+      mostrarQr(r.link, { proximo: () => gerarQrAdm(tipoQr), aoFechar: carregar });
+    } catch (e) { if (erro) { erro.textContent = e.message; erro.classList.remove("oculto"); } else toast(e.message, true); }
+  };
+  $("#advQr").onclick = () => gerarQrAdm($("#advTipo").value);
+  $$("[data-qr]").forEach((b) => b.onclick = () => mostrarQr(D.links.find((l) => l.token === b.dataset.qr), { aoFechar: carregar }));
   $("#busca").addEventListener("input", (ev) => { busca = ev.target.value; renderLinks(); });
   $("#exportar").onclick = () => gerarXlsx("links-cortesias.xlsx", [{ nome: "Links", linhas: [["Luau", "Fonte", "Tipo", "Telefone", "Anotação", "Enviado em", "Gerado por", "Situação", "Vence em", "Cadastro concluído"], ...itens.map((l) => [fmtData(l.luau), ORIGEM_NOME[l.origem], l.tipo_nome, l.telefone ? fmtTel(l.telefone) : "só copiado", l.nota || "", fmtDataHoraCompleta(l.criado_em), NOMES_PERFIL[l.gerado_por] || l.gerado_por, STATUS_NOME[l.status], fmtDataHoraCompleta(l.expira_em), l.usado_em ? fmtDataHoraCompleta(l.usado_em) : ""])] }]);
 }
@@ -247,7 +259,7 @@ function renderLuaus() {
 }
 
 // ------------------------------------------------------------------ Registro
-const ACAO_NOME = { cadastro: "Cadastro pelo link", link_palco: "Link do palco", link_hugo: "Link comercial", link_admin: "Link do administrativo", liberar: "Liberação na portaria", desfazer: "Liberação desfeita", fechar_luau: "Luau fechado", cadastro_manual: "Cadastro manual", remover_da_lista: "Removido da lista", editar_pessoa: "Pessoa editada", status_pessoa: "Status alterado", cota_palco: "Cota do palco" };
+const ACAO_NOME = { cadastro: "Cadastro pelo link ou QR", link_palco: "Link do palco", link_hugo: "Link comercial", link_admin: "Link do administrativo", liberar: "Liberação na portaria", desfazer: "Liberação desfeita", fechar_luau: "Luau fechado", cadastro_manual: "Cadastro manual", remover_da_lista: "Removido da lista", editar_pessoa: "Pessoa editada", status_pessoa: "Status alterado", cota_palco: "Cota do palco" };
 function renderRegistro() {
   $("#conteudo").innerHTML = `
     <div class="cartao">

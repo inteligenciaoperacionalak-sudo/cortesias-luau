@@ -50,12 +50,12 @@ function renderLista() {
       <div class="info">
         <div class="nome">${esc(c.nome)} <span class="selo ${c.tipo}">${esc(c.tipo_nome)}</span></div>
         <div class="det">Nasc. <b>${esc(fmtData(c.nascimento))}</b> (${idade(c.nascimento)} anos) · ${esc(c.documento ? c.documento.tipo : "")} <b class="mono">${esc(fmtDoc(c.documento))}</b></div>
-        ${c.status === "presente" ? `<div class="det">Entrou às <b>${esc(fmtHora(c.liberado_em))}</b> (${esc(NOMES_PERFIL[c.liberado_por] || c.liberado_por)})${c.tipo === "normal" ? " · R$ " + estado.taxa + (c.taxa_recebida ? " recebidos" : " NÃO recebidos") : ""}</div>` : ""}
+        ${c.status === "presente" ? `<div class="det">Entrou às <b>${esc(fmtHora(c.liberado_em))}</b> (${esc(NOMES_PERFIL[c.liberado_por] || c.liberado_por)})${c.tipo === "normal" ? " · R$ " + c.taxa + (c.taxa_recebida ? " recebidos" : " NÃO recebidos") : ""}</div>` : ""}
         ${c.status === "nao_compareceu" ? `<div class="det">Não compareceu.</div>` : ""}
       </div>
       <div class="acoes">
         ${c.status === "aguardando" ? (c.tipo === "normal"
-          ? `<button class="botao laranja" data-liberar="${c.id}" data-taxa="1">Recebi R$ ${estado.taxa} · Liberar</button>`
+          ? `<button class="botao laranja" data-liberar="${c.id}" data-taxa="1">Recebi R$ ${c.taxa} · Liberar</button>`
           : `<button class="botao verde" data-liberar="${c.id}">Liberar entrada</button>`) : ""}
         ${c.status === "presente" ? `<button class="botao leve pequeno" data-desfazer="${c.id}">Desfazer</button>` : ""}
       </div>

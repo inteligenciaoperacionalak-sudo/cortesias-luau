@@ -152,7 +152,7 @@ function mensagemWhats(link) {
   const data = fmtData(link.luau);
   const beneficio = link.tipo === "premium"
     ? "entrada 100% gratuita"
-    : "entrada pagando só R$ 40 de taxa de manutenção (na portaria)";
+    : "entrada pagando só R$ " + link.taxa + " de taxa de serviço (na portaria)";
   const origem = link.origem === "palco" ? "Você foi sorteado(a) no palco e ganhou" : "Você ganhou";
   return `${origem} uma cortesia *${TIPO_NOME[link.tipo]}* para o Luau Tôa Tôa de sexta-feira, ${data} — ${beneficio}.\n\nFaça seu cadastro neste link (vale uma vez só):\n${url}\n\nO link vence no sábado. Na portaria, apresente o documento que você usar no cadastro.`;
 }
@@ -164,6 +164,56 @@ async function copiarTexto(texto, aviso = "Copiado.") {
     finally { ta.remove(); }
   }
 }
+// Texto do destino de um link nas listas
+function destinoLink(l) {
+  if (l.telefone) return esc(fmtTel(l.telefone));
+  return l.via_qr ? `<span class="pequeno">via QR Code</span>` : `<span class="pequeno">só copiado, sem número</span>`;
+}
+
+// QR Code do link de cadastro em tela cheia. A tela consulta a situação do link e avisa quando a pessoa concluir.
+// opcoes: { titulo, proximo: () => Promise (gera o próximo QR), aoFechar: () => void }
+function mostrarQr(link, opcoes = {}) {
+  const url = linkCadastro(link.token);
+  const qr = qrcode(0, "M");
+  qr.addData(url);
+  qr.make();
+  const svg = qr.createSvgTag({ cellSize: 8, margin: 2, scalable: true });
+  const fundo = document.createElement("div");
+  fundo.className = "modal-fundo qr-fundo";
+  fundo.innerHTML = `<div class="modal qr-modal">
+    <h3>${esc(opcoes.titulo || "Cortesia " + (link.tipo_nome || TIPO_NOME[link.tipo]))}</h3>
+    <p class="pequeno">Peça para a pessoa apontar a câmera do celular. O QR vale para <b>um cadastro só</b>.</p>
+    <div class="qr-caixa" id="qrCaixa">${svg}</div>
+    <div class="qr-situacao" id="qrSituacao">Aguardando o cadastro…</div>
+    <div class="linha" style="margin-top:12px" id="qrBotoes">
+      <button class="botao leve" id="qrCopiar">Copiar link</button>
+      <button class="botao" id="qrFechar">Fechar</button>
+    </div></div>`;
+  document.body.appendChild(fundo);
+  let ativo = true;
+  const fechar = () => { ativo = false; fundo.remove(); if (opcoes.aoFechar) opcoes.aoFechar(); };
+  $("#qrFechar", fundo).onclick = fechar;
+  $("#qrCopiar", fundo).onclick = () => copiarTexto(url, "Link copiado.");
+  const concluido = (r) => {
+    $("#qrCaixa", fundo).innerHTML = `<div class="qr-ok">✓</div>`;
+    $("#qrSituacao", fundo).innerHTML = `<b>Cadastro feito${r.nome ? ": " + esc(r.nome) : ""}</b>`;
+    $("#qrBotoes", fundo).innerHTML = `${opcoes.proximo ? `<button class="botao amarelo" id="qrProximo">Gerar próximo QR</button>` : ""}<button class="botao leve" id="qrFechar2">Fechar</button>`;
+    $("#qrFechar2", fundo).onclick = fechar;
+    if (opcoes.proximo) $("#qrProximo", fundo).onclick = async () => { ativo = false; fundo.remove(); await opcoes.proximo(); };
+  };
+  const consultar = async () => {
+    if (!ativo) return;
+    try {
+      const r = await api("/situacao/" + link.token);
+      if (!ativo) return;
+      if (r.status === "usado") return concluido(r);
+      if (r.status === "expirado") { $("#qrSituacao", fundo).innerHTML = `<span style="color:var(--vermelho, #c0392b)">Este QR venceu. Gere outro.</span>`; return; }
+    } catch { /* sem internet: tenta de novo */ }
+    setTimeout(consultar, 3000);
+  };
+  setTimeout(consultar, 3000);
+}
+
 function urlWhats(telefone, texto) { return "https://wa.me/55" + String(telefone).replace(/\D/g, "") + "?text=" + encodeURIComponent(texto); }
 
 // Modal simples com formulário. campos: [{id, label, tipo, valor, opcoes, obrigatorio, placeholder}]; devolve objeto ou null
