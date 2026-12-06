@@ -1,7 +1,9 @@
 // Cortesias do Luau — API (Tôa Tôa)
 // Quatro perfis com PIN próprio (criados/trocados com o PIN do setor de compras, config.admin_pin, como nos outros sistemas):
-//   palco    — envia os links do sorteio (cota semanal, config.lu_cota_palco, padrão 8)
-//   hugo     — Coordenador Comercial: envia links Vip Premium (R$ 0) e Vip normal (taxa de serviço), sem cota;
+//   palco    — duas abas, cada uma com cota semanal própria (recarregam sábado 8h):
+//              Sorteio       — links Vip Premium grátis (config.lu_cota_palco, padrão 25)
+//              Colaboradores — links com taxa de serviço, para os funcionários do palco (config.lu_cota_colab, padrão 15)
+//   hugo     — Coordenador Comercial: envia links Vip Premium (R$ 0) e Taxa de serviço, sem cota;
 //              vê a lista do Luau da vez só para consulta (sem documento, nascimento ou telefone)
 //   portaria — vê só a lista do Luau da semana, confere o documento e libera (clique obrigatório)
 //   admin    — painel: base geral, histórico por pessoa, links próprios (origem "admin"), alertas, cadastro manual, exportação; entra em todas as telas
@@ -15,6 +17,8 @@
 //   - 26/11/2026: taxa de serviço do Vip normal R$ 50 (config.lu_taxa_normal muda sem novo deploy). Cada cadastro guarda
 //     o valor vigente (lu_cadastros.taxa_valor), então mudar a taxa não altera Luaus passados.
 //     Links podem ser gerados para QR Code (lu_links.via_qr): mesmo link de uso único, mostrado na tela para a pessoa ler.
+//   - 06/12/2026: "Vip normal" passa a se chamar "Taxa de serviço" (o código interno continua "normal").
+//     Palco: sorteio 25 + colaboradores 15 por semana. Colaborador = link do palco com tipo "normal"; não conta no alerta de palco repetido.
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
@@ -31,9 +35,10 @@ const CORS: Record<string, string> = {
 };
 
 const PERFIS: Record<string, string> = { palco: "Palco", hugo: "Coordenador Comercial", portaria: "Portaria", admin: "Administrativo" };
-const TIPOS: Record<string, string> = { premium: "Vip Premium", normal: "Vip normal" };
+const TIPOS: Record<string, string> = { premium: "Vip Premium", normal: "Taxa de serviço" };
 const TAXA_PADRAO = 50;
-const COTA_PADRAO = 8;
+const COTA_PADRAO = 25;
+const COTA_COLAB_PADRAO = 15;
 const ALFABETO = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const FUSO_MS = 3 * 3600 * 1000; // Bahia = UTC-3, sem horário de verão
 
@@ -158,6 +163,14 @@ async function cotaPalco(): Promise<number> {
   const v = Number(await getConfig("lu_cota_palco"));
   return Number.isInteger(v) && v > 0 ? v : COTA_PADRAO;
 }
+// Cota dos colaboradores do palco (links com taxa de serviço)
+async function cotaColab(): Promise<number> {
+  const bruto = await getConfig("lu_cota_colab");
+  const v = Number(bruto);
+  return bruto !== null && Number.isInteger(v) && v >= 0 ? v : COTA_COLAB_PADRAO;
+}
+// Aba do palco: "sorteio" (Vip Premium) ou "colab" (Taxa de serviço). Cada aba tem a sua cota.
+const ABA_TIPO: Record<string, string> = { sorteio: "premium", colab: "normal" };
 
 async function autenticar(req: Request): Promise<string | null> {
   const perfil = req.headers.get("x-perfil") || "";
@@ -404,25 +417,34 @@ Deno.serve(async (req: Request) => {
     // ------------------------------------------------------------ palco ---
     if (p === "/api/palco" && req.method === "GET") {
       if (!podeTela("palco")) return json({ erro: "Só o palco entra aqui." }, 403);
-      const cota = await cotaPalco();
-      const links = await linksDoLuau(luau, "palco");
-      return json({ luau: luau.data, luau_fmt: fmtData(luau.data), cota, usados: links.length, restantes: Math.max(0, cota - links.length), recarga_em: expiraPalco(luau.data), links });
+      const [cota, cotaC, todos] = await Promise.all([cotaPalco(), cotaColab(), linksDoLuau(luau, "palco")]);
+      const links = todos.filter((l) => l.tipo === "premium");
+      const linksC = todos.filter((l) => l.tipo === "normal");
+      return json({
+        luau: luau.data, luau_fmt: fmtData(luau.data), recarga_em: expiraPalco(luau.data), taxa: TAXA,
+        // sorteio (campos antigos mantidos para a tela antiga continuar funcionando)
+        cota, usados: links.length, restantes: Math.max(0, cota - links.length), links,
+        colab: { cota: cotaC, usados: linksC.length, restantes: Math.max(0, cotaC - linksC.length), links: linksC },
+      });
     }
     if (p === "/api/palco/enviar" && req.method === "POST") {
       if (FECHADO) return FECHADO;
       if (!podeTela("palco")) return json({ erro: "Só o palco entra aqui." }, 403);
+      const aba = String(body.aba || "sorteio");
+      const tipo = ABA_TIPO[aba];
+      if (!tipo) return json({ erro: "Aba inválida." }, 400);
       const { telefone, erro } = lerTelefone(body);
       if (erro) return json({ erro }, 400);
-      const cota = await cotaPalco();
-      const { count } = await db.from("lu_links").select("id", { count: "exact", head: true }).eq("luau_id", luau.id).eq("origem", "palco");
-      if ((count || 0) >= cota) return json({ erro: "A cota desta semana acabou (" + cota + " links). Recarrega sábado às 8h." }, 400);
+      const cota = aba === "colab" ? await cotaColab() : await cotaPalco();
+      const { count } = await db.from("lu_links").select("id", { count: "exact", head: true }).eq("luau_id", luau.id).eq("origem", "palco").eq("tipo", tipo);
+      if ((count || 0) >= cota) return json({ erro: "A cota " + (aba === "colab" ? "dos colaboradores" : "do sorteio") + " desta semana acabou (" + cota + " links). Recarrega sábado às 8h." }, 400);
       if (telefone) {
         const { data: repetido } = await db.from("lu_links").select("id").eq("luau_id", luau.id).eq("telefone_destino", telefone).is("usado_em", null).gt("expira_em", agora).maybeSingle();
         if (repetido) return json({ erro: "Esse número já recebeu um link esta semana que ainda não foi usado." }, 400);
       }
-      const l = await gerarLink(luau, "palco", "premium", telefone, perfil, limpa(body.nota, 80) || null, !!body.qr);
+      const l = await gerarLink(luau, "palco", tipo, telefone, perfil, limpa(body.nota, 80) || null, !!body.qr);
       if (!l) return json({ erro: "Não consegui gerar o link." }, 500);
-      await log(perfil, "link_palco", { link_id: l.id, telefone, via_qr: !!body.qr });
+      await log(perfil, aba === "colab" ? "link_palco_colab" : "link_palco", { link_id: l.id, telefone, via_qr: !!body.qr });
       return json({ ok: true, link: linkSaida(l, luau), restantes: Math.max(0, cota - (count || 0) - 1) });
     }
 
@@ -447,7 +469,7 @@ Deno.serve(async (req: Request) => {
       if (FECHADO) return FECHADO;
       if (!podeTela("hugo")) return json({ erro: "Só o Coordenador Comercial entra aqui." }, 403);
       const tipo = String(body.tipo || "");
-      if (!TIPOS[tipo]) return json({ erro: "Escolha Vip Premium ou Vip normal." }, 400);
+      if (!TIPOS[tipo]) return json({ erro: "Escolha Vip Premium ou Taxa de serviço." }, 400);
       const { telefone, erro } = lerTelefone(body);
       if (erro) return json({ erro }, 400);
       if (telefone) {
@@ -476,7 +498,7 @@ Deno.serve(async (req: Request) => {
       if (cc.status === "presente") return json({ erro: "Já entrou às " + new Date(cc.liberado_em!).toLocaleTimeString("pt-BR", { timeZone: "America/Bahia", hour: "2-digit", minute: "2-digit" }) + "." }, 400);
       if (cc.status !== "aguardando") return json({ erro: "Este cadastro não está liberável (" + cc.status + ")." }, 400);
       const taxa = cc.tipo === "normal";
-      if (taxa && !body.taxa_recebida) return json({ erro: "Vip normal: confirme que recebeu os R$ " + taxaDe(cc) + " antes de liberar." }, 400);
+      if (taxa && !body.taxa_recebida) return json({ erro: "Taxa de serviço: confirme que recebeu os R$ " + taxaDe(cc) + " antes de liberar." }, 400);
       await db.from("lu_cadastros").update({ status: "presente", liberado_em: agora, liberado_por: perfil, taxa_recebida: taxa, desfeito_em: null, desfeito_por: null }).eq("id", cc.id);
       await log(perfil, "liberar", { cadastro_id: cc.id, tipo: cc.tipo, taxa_recebida: taxa });
       return json({ ok: true, liberado_em: agora });
@@ -495,13 +517,14 @@ Deno.serve(async (req: Request) => {
     if (perfil !== "admin") return json({ erro: "Só o administrativo pode fazer isso." }, 403);
 
     if (p === "/api/painel" && req.method === "GET") {
-      const [luaus, pessoas, cads, links, logs, cota] = await Promise.all([
+      const [luaus, pessoas, cads, links, logs, cota, cotaC] = await Promise.all([
         db.from("lu_luaus").select("*").order("data", { ascending: false }).limit(60),
         db.from("lu_pessoas").select("*").order("nome"),
         db.from("lu_cadastros").select("*").order("criado_em", { ascending: false }),
         db.from("lu_links").select("*").order("criado_em", { ascending: false }).limit(500),
         db.from("lu_log").select("*").order("quando", { ascending: false }).limit(300),
         cotaPalco(),
+        cotaColab(),
       ]);
       const listaLuaus = (luaus.data || []) as Luau[];
       const luauPorId = new Map<string, Luau>();
@@ -512,7 +535,8 @@ Deno.serve(async (req: Request) => {
       const ultimas8 = listaLuaus.slice(0, 8).map((l) => l.id);
       const base = ((pessoas.data || []) as Pessoa[]).map((pp) => {
         const hist = (porPessoa.get(pp.id) || []).filter((c) => c.status !== "removido").map((c) => ({ id: c.id, luau: luauPorId.get(c.luau_id)?.data || null, origem: c.origem, tipo: c.tipo, status: c.status, observacao: c.observacao, telefone_divergente: c.telefone_divergente, liberado_em: c.liberado_em, liberado_por: c.liberado_por, taxa_recebida: c.taxa_recebida }));
-        const rec = (orig: string) => hist.filter((h) => h.origem === orig && ultimas8.includes((porPessoa.get(pp.id) || []).find((c) => c.id === h.id)!.luau_id)).length;
+        // Alerta do palco conta só o sorteio (Vip Premium): colaborador do palco pode vir toda semana
+        const rec = (orig: string) => hist.filter((h) => h.origem === orig && !(orig === "palco" && h.tipo === "normal") && ultimas8.includes((porPessoa.get(pp.id) || []).find((c) => c.id === h.id)!.luau_id)).length;
         return { ...publico(pp), criado_em: pp.criado_em, historico: hist, total: hist.length, presencas: hist.filter((h) => h.status === "presente").length, faltas: hist.filter((h) => h.status === "nao_compareceu").length, palco_8sem: rec("palco"), hugo_8sem: rec("hugo"), alerta: rec("palco") >= 2 ? "palco_repetido" : rec("hugo") >= 2 ? "hugo_recorrente" : null };
       });
       const listaAtual = await listaDoLuau(luau, true);
@@ -523,7 +547,7 @@ Deno.serve(async (req: Request) => {
         luausSaida.push({ id: l.id, data: l.data, status: l.status, fechado_em: l.fechado_em, total: cs.length, presentes: pres.length, nao_compareceu: cs.filter((c) => c.status === "nao_compareceu").length, premium: pres.filter((c) => c.tipo === "premium").length, normal: pres.filter((c) => c.tipo === "normal").length, taxa_recebida: pres.filter((c) => c.tipo === "normal" && c.taxa_recebida).reduce((s, c) => s + taxaDe(c), 0), palco: cs.filter((c) => c.origem === "palco").length, hugo: cs.filter((c) => c.origem === "hugo").length, admin: cs.filter((c) => c.origem === "admin").length });
       }
       return json({
-        luau: luau.data, luau_fmt: fmtData(luau.data), taxa: TAXA, cota_palco: cota,
+        luau: luau.data, luau_fmt: fmtData(luau.data), taxa: TAXA, cota_palco: cota, cota_colab: cotaC,
         expira_hugo: expiraHugo(luau.data), expira_palco: expiraPalco(luau.data),
         lista: listaAtual, resumo: resumoLista(listaAtual), luaus: luausSaida, pessoas: base,
         links: ((links.data || []) as Link[]).map((l) => ({ ...linkSaida(l, luauPorId.get(l.luau_id) || luau) })),
@@ -544,7 +568,7 @@ Deno.serve(async (req: Request) => {
     if (p === "/api/admin/enviar" && req.method === "POST") {
       if (FECHADO) return FECHADO;
       const tipo = String(body.tipo || "");
-      if (!TIPOS[tipo]) return json({ erro: "Escolha Vip Premium ou Vip normal." }, 400);
+      if (!TIPOS[tipo]) return json({ erro: "Escolha Vip Premium ou Taxa de serviço." }, 400);
       const { telefone, erro } = lerTelefone(body);
       if (erro) return json({ erro }, 400);
       const l = await gerarLink(luau, "admin", tipo, telefone, perfil, limpa(body.nota, 80) || null, !!body.qr);
@@ -565,7 +589,7 @@ Deno.serve(async (req: Request) => {
       const nascimento = String(body.nascimento || "");
       if (!dataOk(nascimento)) return json({ erro: "Data de nascimento inválida." }, 400);
       const tipo = String(body.tipo || "");
-      if (!TIPOS[tipo]) return json({ erro: "Escolha Vip Premium ou Vip normal." }, 400);
+      if (!TIPOS[tipo]) return json({ erro: "Escolha Vip Premium ou Taxa de serviço." }, 400);
       const motivo = limpa(body.motivo, 200);
       if (motivo.length < 5) return json({ erro: "Escreva o motivo do cadastro manual." }, 400);
       const q = doc.cpf ? db.from("lu_pessoas").select("*").eq("cpf", doc.cpf) : db.from("lu_pessoas").select("*").eq("rg", doc.rg!);
@@ -621,12 +645,18 @@ Deno.serve(async (req: Request) => {
       return json({ ok: true });
     }
 
-    // Cota do palco
+    // Cotas do palco: sorteio (cota_palco) e colaboradores (cota_colab); manda uma ou as duas
     if (p === "/api/admin/config" && req.method === "POST") {
-      const cota = Number(body.cota_palco);
-      if (!Number.isInteger(cota) || cota < 0 || cota > 999) return json({ erro: "Cota inválida." }, 400);
-      await db.from("config").upsert({ chave: "lu_cota_palco", valor: String(cota) }, { onConflict: "chave" });
-      await log(perfil, "cota_palco", { cota });
+      const novas: Record<string, number> = {};
+      for (const [campo, chave] of [["cota_palco", "lu_cota_palco"], ["cota_colab", "lu_cota_colab"]]) {
+        if (body[campo] === undefined || body[campo] === "") continue;
+        const v = Number(body[campo]);
+        if (!Number.isInteger(v) || v < 0 || v > 999) return json({ erro: "Cota inválida." }, 400);
+        novas[chave] = v;
+      }
+      if (!Object.keys(novas).length) return json({ erro: "Nenhuma cota informada." }, 400);
+      for (const [chave, v] of Object.entries(novas)) await db.from("config").upsert({ chave, valor: String(v) }, { onConflict: "chave" });
+      await log(perfil, "cota_palco", { sorteio: novas.lu_cota_palco ?? null, colaboradores: novas.lu_cota_colab ?? null });
       return json({ ok: true });
     }
 

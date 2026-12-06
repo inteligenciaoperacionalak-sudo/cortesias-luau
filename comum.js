@@ -1,7 +1,7 @@
 // Cortesias do Luau — comum às páginas: API, PIN, máscaras, utilidades
 const API = "https://wughmiprdbycsmkjsslj.supabase.co/functions/v1/luau/api";
 const NOMES_PERFIL = { palco: "Palco", hugo: "Coordenador Comercial", portaria: "Portaria", admin: "Administrativo" };
-const TIPO_NOME = { premium: "Vip Premium", normal: "Vip normal" };
+const TIPO_NOME = { premium: "Vip Premium", normal: "Taxa de serviço" };
 const STATUS_NOME = { aguardando: "Aguardando", presente: "Entrou", nao_compareceu: "Não compareceu", removido: "Removido", enviado: "Enviado", usado: "Usado", expirado: "Vencido", ativo: "Ativo", inativo: "Inativo" };
 const ORIGEM_NOME = { palco: "Palco", hugo: "Coord. Comercial", admin: "Administrativo" };
 
@@ -150,11 +150,15 @@ function linkCadastro(token) { return new URL("cadastro.html?c=" + token, locati
 function mensagemWhats(link) {
   const url = linkCadastro(link.token);
   const data = fmtData(link.luau);
-  const beneficio = link.tipo === "premium"
+  const premium = link.tipo === "premium";
+  const beneficio = premium
     ? "entrada 100% gratuita"
-    : "entrada pagando só R$ " + link.taxa + " de taxa de serviço (na portaria)";
-  const origem = link.origem === "palco" ? "Você foi sorteado(a) no palco e ganhou" : "Você ganhou";
-  return `${origem} uma cortesia *${TIPO_NOME[link.tipo]}* para o Luau Tôa Tôa de sexta-feira, ${data} — ${beneficio}.\n\nFaça seu cadastro neste link (vale uma vez só):\n${url}\n\nO link vence no sábado. Na portaria, apresente o documento que você usar no cadastro.`;
+    : "entrada pagando só R$ " + link.taxa + " de *taxa de serviço* (na portaria)";
+  // Palco: Vip Premium = sorteio; Taxa de serviço = colaborador do palco
+  const origem = link.origem === "palco"
+    ? (premium ? "Você foi sorteado(a) no palco e ganhou uma cortesia *Vip Premium*" : "Você ganhou uma cortesia de colaborador do palco")
+    : (premium ? "Você ganhou uma cortesia *Vip Premium*" : "Você ganhou uma cortesia");
+  return `${origem} para o Luau Tôa Tôa de sexta-feira, ${data} — ${beneficio}.\n\nFaça seu cadastro neste link (vale uma vez só):\n${url}\n\nO link vence no sábado. Na portaria, apresente o documento que você usar no cadastro.`;
 }
 async function copiarTexto(texto, aviso = "Copiado.") {
   try { await navigator.clipboard.writeText(texto); toast(aviso); return true; }

@@ -24,12 +24,12 @@ function render() {
     <div class="cards">
       <div class="card btn ${filtro === "" ? "ativo" : ""}" data-f=""><div class="n">${r.total}</div><div class="r">na lista</div></div>
       <div class="card btn ${filtro === "aguardando" ? "ativo" : ""}" data-f="aguardando"><div class="n">${r.aguardando}</div><div class="r">ainda não entraram</div></div>
-      <div class="card btn destaque ${filtro === "presente" ? "ativo" : ""}" data-f="presente"><div class="n">${r.presentes}</div><div class="r">entraram · ${r.presentes_premium} Premium · ${r.presentes_normal} normal</div></div>
+      <div class="card btn destaque ${filtro === "presente" ? "ativo" : ""}" data-f="presente"><div class="n">${r.presentes}</div><div class="r">entraram · ${r.presentes_premium} Premium · ${r.presentes_normal} Taxa de serviço</div></div>
       <div class="card"><div class="n">${moeda(r.taxa_recebida)}</div><div class="r">R$ ${e.taxa} recebidos (${r.presentes_normal} × ${e.taxa})</div></div>
     </div>
     <div class="cartao">
       <div class="ferramentas"><input id="busca" placeholder="Buscar pelo nome…" value="${esc(busca)}" autocomplete="off"><button class="botao leve pequeno" id="atualizar">Atualizar</button></div>
-      <p class="pequeno">Peça o documento, confira <b>nome, data de nascimento e número</b> e só então libere. Vip normal: receba os R$ ${e.taxa} antes de liberar. Não existe liberar sem clicar.</p>
+      <p class="pequeno">Peça o documento, confira <b>nome, data de nascimento e número</b> e só então libere. Taxa de serviço: receba os R$ ${e.taxa} antes de liberar. Não existe liberar sem clicar.</p>
       <ul class="lista" id="lista"></ul>
     </div>
     <p class="centro pequeno nao-imprime"><a href="index.html">voltar</a> · <a href="#" id="sair">sair deste aparelho</a></p>`;
