@@ -262,7 +262,7 @@ function renderLuaus() {
 }
 
 // ------------------------------------------------------------------ Registro
-const ACAO_NOME = { cadastro: "Cadastro pelo link ou QR", link_palco: "Link do palco (sorteio)", link_palco_colab: "Link do palco (colaborador)",link_hugo: "Link comercial", link_admin: "Link do administrativo", liberar: "Liberação na portaria", desfazer: "Liberação desfeita", fechar_luau: "Luau fechado", cadastro_manual: "Cadastro manual", remover_da_lista: "Removido da lista", editar_pessoa: "Pessoa editada", status_pessoa: "Status alterado", cota_palco: "Cota do palco" };
+const ACAO_NOME = { cadastro: "Cadastro pelo link ou QR", link_palco: "Link do palco (sorteio)", link_palco_colab: "Link do palco (colaborador)",link_hugo: "Link comercial", link_admin: "Link do administrativo", liberar: "Liberação na portaria", qr_lido: "QR lido (aguardando pagamento)", recuperar_ingresso: "Ingresso recuperado",desfazer: "Liberação desfeita", fechar_luau: "Luau fechado", cadastro_manual: "Cadastro manual", remover_da_lista: "Removido da lista", editar_pessoa: "Pessoa editada", status_pessoa: "Status alterado", cota_palco: "Cota do palco" };
 function renderRegistro() {
   $("#conteudo").innerHTML = `
     <div class="cartao">

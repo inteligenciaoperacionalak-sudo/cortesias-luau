@@ -158,7 +158,7 @@ function mensagemWhats(link) {
   const origem = link.origem === "palco"
     ? (premium ? "Você foi sorteado(a) no palco e ganhou uma cortesia *Vip Premium*" : "Você ganhou uma cortesia de colaborador do palco")
     : (premium ? "Você ganhou uma cortesia *Vip Premium*" : "Você ganhou uma cortesia");
-  return `${origem} para o Luau Tôa Tôa de sexta-feira, ${data} — ${beneficio}.\n\nFaça seu cadastro neste link (vale uma vez só):\n${url}\n\nO link vence no sábado. Na portaria, apresente o documento que você usar no cadastro.`;
+  return `${origem} para o Luau Tôa Tôa de sexta-feira, ${data} — ${beneficio}.\n\nFaça seu cadastro neste link (vale uma vez só):\n${url}\n\nDepois do cadastro, o seu ingresso com QR Code aparece na tela (dá para salvar na galeria ou em PDF) e fica neste mesmo link. Na portaria, apresente o QR e o documento que você usar no cadastro.`;
 }
 async function copiarTexto(texto, aviso = "Copiado.") {
   try { await navigator.clipboard.writeText(texto); toast(aviso); return true; }
@@ -253,4 +253,140 @@ function montarTopo(titulo, sub) {
   const t = $(".topo");
   if (!t) return;
   t.innerHTML = `<div class="marca">Tôa Tôa<small>Cortesias do Luau</small></div><div class="sub"><div><b>${esc(titulo)}</b></div><div id="topoSub">${esc(sub || "")}</div></div>`;
+}
+
+// ================================================================ ingresso ===
+// O QR do ingresso leva só "LUAU-TOA:<código>" (não é link): só a tela da portaria, com PIN, transforma isso em liberação.
+const PREFIXO_QR = "LUAU-TOA:";
+function linkIngresso() { return new URL("ingresso.html", location.href).toString(); }
+function qrDoIngresso(g) { const q = qrcode(0, "M"); q.addData(PREFIXO_QR + g.codigo); q.make(); return q; }
+const COR = { marinho: "#1f2b6e", areia: "#f4e5bd", areiaClara: "#fbf5e3", amarelo: "#f1c24f", laranja: "#e8872b", texto: "#1a1f3a", suave: "#5b618a" };
+function textoBeneficio(g) { return g.tipo === "premium" ? "Entrada 100% gratuita" : "Pague R$ " + g.taxa + " de taxa de serviço na portaria"; }
+const nomeArquivoIngresso = (g, ext) => "ingresso-luau-" + g.luau.slice(8, 10) + "-" + g.luau.slice(5, 7) + "-" + g.nome.split(" ")[0].normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase() + "." + ext;
+
+// HTML do ingresso na tela + botões. Depois de inserir na página, chame ligarIngresso(g).
+function cartaoIngresso(g) {
+  return `<div class="ingresso">
+      <div class="ing-topo">Luau Tôa Tôa · sexta ${esc(g.luau_fmt)}</div>
+      <div class="ing-qr">${qrDoIngresso(g).createSvgTag({ cellSize: 8, margin: 2, scalable: true })}</div>
+      <div class="ing-nome">${esc(g.nome)}</div>
+      <div><span class="selo ${g.tipo}">${esc(g.tipo_nome)}</span></div>
+      <div class="ing-info"><b>${esc(textoBeneficio(g))}</b></div>
+      <div class="ing-info pequeno">Mostre este QR e o seu ${esc(g.documento.tipo)} na portaria. Vale só para você e só para este Luau.</div>
+      ${g.status === "presente" ? `<div class="aviso ok" style="margin:0 14px 14px">Este ingresso já foi usado: você entrou neste Luau.</div>` : ""}
+    </div>
+    <div class="linha ing-botoes">
+      <button class="botao amarelo" id="ingGaleria">Salvar na galeria</button>
+      <button class="botao" id="ingPdf">Baixar PDF</button>
+      <button class="botao verde" id="ingWhats">Enviar para meu WhatsApp</button>
+    </div>
+    <p class="pequeno centro" style="margin-top:10px">Perdeu o ingresso? Ele pode ser recuperado em <a href="${esc(linkIngresso())}">${esc(linkIngresso().replace(/^https?:\/\//, ""))}</a> com o documento e a data de nascimento.</p>`;
+}
+function ligarIngresso(g) {
+  $("#ingGaleria").onclick = () => salvarImagemIngresso(g);
+  $("#ingPdf").onclick = () => baixarArquivo(pdfIngresso(g), nomeArquivoIngresso(g, "pdf"));
+  $("#ingWhats").onclick = () => window.open("https://wa.me/?text=" + encodeURIComponent("Meu ingresso do Luau Tôa Tôa de sexta " + g.luau_fmt + " (" + g.tipo_nome + "). Para abrir de novo, use o documento e a data de nascimento em:\n" + linkIngresso()), "_blank");
+}
+
+function baixarArquivo(blob, nome) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a"); a.href = url; a.download = nome; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  toast("Arquivo salvo: " + nome);
+}
+
+// Quebra o texto em linhas que cabem na largura (medidor: função que devolve a largura de um texto)
+function quebrarLinhas(texto, largura, medidor) {
+  const palavras = String(texto).split(" "), linhas = [];
+  let atual = "";
+  for (const p of palavras) { const teste = atual ? atual + " " + p : p; if (medidor(teste) > largura && atual) { linhas.push(atual); atual = p; } else atual = teste; }
+  if (atual) linhas.push(atual);
+  return linhas;
+}
+
+// Imagem (PNG) do ingresso, para a galeria do celular
+function imagemIngresso(g) {
+  const W = 1080, H = 1620, cv = document.createElement("canvas");
+  cv.width = W; cv.height = H;
+  const x = cv.getContext("2d"), fonte = '-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif';
+  x.fillStyle = COR.areiaClara; x.fillRect(0, 0, W, H);
+  x.fillStyle = COR.marinho; x.fillRect(0, 0, W, 190);
+  const faixa = ["#c6322c", COR.laranja, COR.amarelo, COR.areia]; faixa.forEach((c, i) => { x.fillStyle = c; x.fillRect(i * W / 4, 190, W / 4, 16); });
+  x.textAlign = "center"; x.fillStyle = COR.amarelo; x.font = "900 62px " + fonte; x.fillText("Luau Tôa Tôa", W / 2, 95);
+  x.fillStyle = COR.areia; x.font = "600 40px " + fonte; x.fillText("sexta-feira, " + g.luau_fmt, W / 2, 155);
+  // QR
+  const q = qrDoIngresso(g), n = q.getModuleCount(), lado = 760, cel = Math.floor(lado / (n + 4)), tam = cel * (n + 4), x0 = (W - tam) / 2, y0 = 250;
+  x.fillStyle = "#fff"; x.fillRect(x0, y0, tam, tam);
+  x.fillStyle = "#000";
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (q.isDark(r, c)) x.fillRect(x0 + (c + 2) * cel, y0 + (r + 2) * cel, cel, cel);
+  let y = y0 + tam + 90;
+  x.fillStyle = COR.marinho; x.font = "900 58px " + fonte;
+  for (const l of quebrarLinhas(g.nome, W - 120, (t) => x.measureText(t).width)) { x.fillText(l, W / 2, y); y += 68; }
+  y += 10;
+  x.font = "800 44px " + fonte; const tipoL = x.measureText(g.tipo_nome).width + 60;
+  x.fillStyle = g.tipo === "premium" ? COR.amarelo : COR.laranja; x.fillRect((W - tipoL) / 2, y - 46, tipoL, 64);
+  x.fillStyle = g.tipo === "premium" ? COR.marinho : "#fff"; x.fillText(g.tipo_nome, W / 2, y + 2);
+  y += 86;
+  x.fillStyle = COR.texto; x.font = "700 40px " + fonte;
+  for (const l of quebrarLinhas(textoBeneficio(g), W - 120, (t) => x.measureText(t).width)) { x.fillText(l, W / 2, y); y += 52; }
+  y += 14;
+  x.fillStyle = COR.suave; x.font = "500 32px " + fonte;
+  for (const l of quebrarLinhas("Mostre este QR e o seu " + g.documento.tipo + " na portaria. Vale só para você e só para este Luau.", W - 140, (t) => x.measureText(t).width)) { x.fillText(l, W / 2, y); y += 44; }
+  return cv;
+}
+// iPhone: abre o compartilhar com a imagem (tem "Salvar imagem", que vai para Fotos). Android/computador: baixa o PNG (vai para a galeria/Downloads).
+function salvarImagemIngresso(g) {
+  imagemIngresso(g).toBlob(async (blob) => {
+    const nome = nomeArquivoIngresso(g, "png");
+    const arquivo = new File([blob], nome, { type: "image/png" });
+    const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    if (ios && navigator.canShare && navigator.canShare({ files: [arquivo] })) {
+      try { await navigator.share({ files: [arquivo], title: "Ingresso Luau Tôa Tôa" }); return; } catch (e) { if (e && e.name === "AbortError") return; }
+    }
+    baixarArquivo(blob, nome);
+  }, "image/png");
+}
+
+// PDF de uma página escrito à mão (sem biblioteca): QR em quadradinhos vetoriais + textos em Helvetica (WinAnsi, com acentos)
+function pdfIngresso(g) {
+  const W = 300, H = 470, M = 20;
+  const win = (s) => String(s).replace(/[—–’‘“”…]/g, (c) => ({ "—": "\x97", "–": "\x96", "’": "\x92", "‘": "\x91", "“": "\x93", "”": "\x94", "…": "\x85" }[c])).replace(/[^\x00-\xff]/g, "?");
+  const str = (s) => "(" + win(s).replace(/[\\()]/g, (c) => "\\" + c) + ")";
+  const rgb = (h) => [1, 3, 5].map((i) => (parseInt(h.slice(i, i + 2), 16) / 255).toFixed(3)).join(" ");
+  const larg = (t, tam, negrito) => win(t).length * tam * (negrito ? 0.58 : 0.52); // aproximação da Helvetica
+  const ops = [];
+  const texto = (t, tam, y, negrito, cor) => { ops.push(rgb(cor) + " rg BT /" + (negrito ? "F1" : "F2") + " " + tam + " Tf " + Math.max(M, (W - larg(t, tam, negrito)) / 2).toFixed(1) + " " + y.toFixed(1) + " Td " + str(t) + " Tj ET"); };
+  const linhas = (t, tam, y, negrito, cor, passo) => { for (const l of quebrarLinhas(t, W - 2 * M, (s) => larg(s, tam, negrito))) { texto(l, tam, y, negrito, cor); y -= passo; } return y; };
+  ops.push(rgb(COR.areiaClara) + " rg 0 0 " + W + " " + H + " re f");
+  ops.push(rgb(COR.marinho) + " rg 0 " + (H - 62) + " " + W + " 62 re f");
+  ["#c6322c", COR.laranja, COR.amarelo, COR.areia].forEach((c, i) => ops.push(rgb(c) + " rg " + (i * W / 4) + " " + (H - 67) + " " + (W / 4) + " 5 re f"));
+  texto("Luau Tôa Tôa", 20, H - 30, true, COR.amarelo);
+  texto("sexta-feira, " + g.luau_fmt, 12, H - 50, false, COR.areia);
+  const q = qrDoIngresso(g), n = q.getModuleCount(), tam = 210, cel = tam / (n + 4), x0 = (W - tam) / 2, yTopo = H - 82;
+  ops.push("1 1 1 rg " + x0.toFixed(2) + " " + (yTopo - tam).toFixed(2) + " " + tam + " " + tam + " re f 0 0 0 rg");
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (q.isDark(r, c)) ops.push((x0 + (c + 2) * cel).toFixed(2) + " " + (yTopo - (r + 3) * cel).toFixed(2) + " " + cel.toFixed(2) + " " + cel.toFixed(2) + " re");
+  ops.push("f");
+  let y = yTopo - tam - 26;
+  y = linhas(g.nome, 17, y, true, COR.marinho, 20) - 4;
+  texto(g.tipo_nome, 13, y, true, g.tipo === "premium" ? COR.marinho : COR.laranja); y -= 22;
+  y = linhas(textoBeneficio(g), 11, y, true, COR.texto, 14) - 6;
+  linhas("Mostre este QR e o seu " + g.documento.tipo + " na portaria. Vale só para você e só para este Luau.", 9, y, false, COR.suave, 12);
+  const conteudo = ops.join("\n");
+  const objs = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 " + W + " " + H + "] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>",
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>",
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+    "<< /Length " + conteudo.length + " >>\nstream\n" + conteudo + "\nendstream",
+  ];
+  let pdf = "%PDF-1.4\n%\xe2\xe3\xcf\xd3\n";
+  const pos = [];
+  objs.forEach((o, i) => { pos.push(pdf.length); pdf += (i + 1) + " 0 obj\n" + o + "\nendobj\n"; });
+  const xref = pdf.length;
+  pdf += "xref\n0 " + (objs.length + 1) + "\n0000000000 65535 f \n" + pos.map((p) => String(p).padStart(10, "0") + " 00000 n \n").join("");
+  pdf += "trailer\n<< /Size " + (objs.length + 1) + " /Root 1 0 R >>\nstartxref\n" + xref + "\n%%EOF";
+  const bytes = new Uint8Array(pdf.length);
+  for (let i = 0; i < pdf.length; i++) bytes[i] = pdf.charCodeAt(i) & 255;
+  return new Blob([bytes], { type: "application/pdf" });
 }

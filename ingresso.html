@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meu ingresso · Luau Tôa Tôa</title>
+<link rel="stylesheet" href="comum.css">
+</head>
+<body>
+<header class="topo"></header>
+<div class="faixa"></div>
+<main class="estreito"></main>
+<script src="comum.js"></script>
+<script src="qrcode.js"></script>
+<script>
+// Recuperar o ingresso com QR Code: documento + data de nascimento (para quem perdeu o link ou cadastrou pelo QR do palco)
+montarTopo("Meu ingresso", "");
+function formulario() {
+  $("main").innerHTML = `
+    <div class="cartao marinho"><h2>Recuperar meu ingresso</h2><p>Fez o cadastro de cortesia para o Luau desta semana? Digite o documento que usou no cadastro e a sua data de nascimento.</p></div>
+    <div class="cartao">
+      <label>CPF ou RG</label>
+      <input id="doc" inputmode="text" autocomplete="off" placeholder="000.000.000-00 ou RG">
+      <label>Data de nascimento</label>
+      <input id="nasc" type="date" min="1900-01-01" max="${new Date().toISOString().slice(0, 10)}">
+      <div id="erro" class="aviso erro oculto"></div>
+      <button class="botao largo amarelo" id="buscar" style="margin-top:12px">Mostrar meu ingresso</button>
+    </div>`;
+  mascaraDoc($("#doc"));
+  $("#doc").focus();
+  $("#buscar").onclick = async () => {
+    const erro = $("#erro"); erro.classList.add("oculto");
+    $("#buscar").disabled = true;
+    try {
+      const r = await api("/ingresso", { method: "POST", body: { documento: $("#doc").value, nascimento: $("#nasc").value } });
+      $("main").innerHTML = `<div class="cartao marinho centro"><h2>Seu ingresso</h2><p>Mostre este QR na portaria junto com o seu <b>${esc(r.ingresso.documento.tipo)}</b>.</p></div>${cartaoIngresso(r.ingresso)}<p class="centro pequeno"><a href="ingresso.html">buscar outro</a></p>`;
+      ligarIngresso(r.ingresso);
+    } catch (e) { erro.textContent = e.message; erro.classList.remove("oculto"); $("#buscar").disabled = false; }
+  };
+}
+formulario();
+</script>
+</body>
+</html>

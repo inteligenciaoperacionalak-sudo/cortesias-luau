@@ -11,6 +11,7 @@
 <div class="faixa"></div>
 <main class="estreito"><div class="cartao"><p>Carregando…</p></div></main>
 <script src="comum.js"></script>
+<script src="qrcode.js"></script>
 <script>
 montarTopo("Cadastro da cortesia", "");
 const token = (new URLSearchParams(location.search).get("c") || "").toUpperCase();
@@ -87,12 +88,15 @@ function concluido(r) {
   mostrar(`
     <div class="cartao marinho centro">
       <h2 style="font-size:24px">Pronto, ${esc(r.nome.split(" ")[0])}!</h2>
-      <p>Seu nome está na lista do <b style="color:var(--amarelo)">Luau de sexta ${esc(r.luau_fmt)}</b>.</p>
-      <p><span class="selo ${r.tipo}">${esc(r.tipo_nome)}</span></p>
-      <p style="margin-top:14px">${r.tipo === "premium" ? "Entrada 100% gratuita." : "Na portaria você paga <b>R$ " + r.taxa + "</b> de taxa de serviço e entra."}</p>
-      <p>Apresente seu <b>${esc(r.documento.tipo)}</b> na portaria: <span class="mono">${esc(fmtDoc(r.documento))}</span></p>
-      <p class="pequeno" style="color:var(--areia);opacity:.85;margin-top:14px">A cortesia vale só para esse Luau e só para você. Se não for, ela perde a validade.</p>
-    </div>`);
+      <p>Seu nome está na lista do <b style="color:var(--amarelo)">Luau de sexta ${esc(r.luau_fmt)}</b>. Este é o seu ingresso: <b>salve na galeria ou em PDF</b> e mostre na portaria junto com o seu <b>${esc(r.documento.tipo)}</b>.</p>
+    </div>
+    ${r.ingresso ? cartaoIngresso(r.ingresso) : ""}`);
+  if (r.ingresso) ligarIngresso(r.ingresso);
+}
+// Link já usado: mostra o ingresso de novo (enquanto valer para o Luau da semana)
+function mostrarIngresso(g) {
+  mostrar(`<div class="cartao marinho centro"><h2>Seu ingresso</h2><p>Mostre este QR na portaria junto com o seu <b>${esc(g.documento.tipo)}</b>.</p></div>${cartaoIngresso(g)}`);
+  ligarIngresso(g);
 }
 
 (async () => {
@@ -100,7 +104,7 @@ function concluido(r) {
   try {
     link = await api("/link/" + token);
     $("#topoSub").textContent = link.empresa || "";
-    if (link.status === "usado") return erroFinal("Este link já foi usado.");
+    if (link.status === "usado") return link.ingresso ? mostrarIngresso(link.ingresso) : erroFinal("Este link já foi usado.");
     if (link.status === "expirado") return erroFinal("Este link venceu. Peça um novo.");
     passo1();
   } catch (e) { erroFinal(e.message); }

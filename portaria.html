@@ -11,6 +11,7 @@
 <div class="faixa"></div>
 <main></main>
 <script src="comum.js"></script>
+<script src="jsqr.js"></script>
 <script>
 montarTopo("Portaria", "");
 let estado = null, busca = "", filtro = "";
@@ -21,6 +22,7 @@ function render() {
   $("#topoSub").textContent = "Luau de sexta " + e.luau_fmt;
   const main = $("main");
   main.innerHTML = `
+    <button class="botao amarelo ler-qr" id="lerQr">Ler QR Code do ingresso</button>
     <div class="cards">
       <div class="card btn ${filtro === "" ? "ativo" : ""}" data-f=""><div class="n">${r.total}</div><div class="r">na lista</div></div>
       <div class="card btn ${filtro === "aguardando" ? "ativo" : ""}" data-f="aguardando"><div class="n">${r.aguardando}</div><div class="r">ainda não entraram</div></div>
@@ -37,6 +39,7 @@ function render() {
   $("#busca").addEventListener("input", (ev) => { busca = ev.target.value; renderLista(); });
   $("#busca").focus();
   $("#atualizar").onclick = carregar;
+  $("#lerQr").onclick = abrirLeitor;
   $("#sair").onclick = (ev) => { ev.preventDefault(); sair(); };
   renderLista();
 }
@@ -73,6 +76,109 @@ function renderLista() {
     try { await api("/portaria/desfazer", { method: "POST", body: { cadastro_id: b.dataset.desfazer } }); toast("Desfeito."); await carregar(); }
     catch (e) { toast(e.message, true); }
   });
+}
+// ------------------------------------------------------------ leitor de QR ---
+// Câmera traseira; decodifica com o leitor nativo do navegador (Chrome/Android) ou com a jsQR (iPhone e demais).
+// Vip Premium: o sistema libera na leitura. Taxa de serviço: só libera no "Pagamento realizado, liberar".
+// O documento continua sendo conferido pelo porteiro (a tela mostra nome, nascimento e número).
+let leitor = null;
+async function abrirLeitor() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return toast("Este navegador não libera a câmera. Use a lista por nome.", true);
+  const fundo = document.createElement("div");
+  fundo.className = "leitor-fundo";
+  fundo.innerHTML = `<video playsinline muted></video><div class="leitor-mira"></div>
+    <div class="leitor-barra"><span style="align-self:center">Aponte para o QR do ingresso</span><button class="botao leve" style="color:var(--areia);border-color:var(--areia)" id="fecharLeitor">Fechar</button></div>`;
+  document.body.appendChild(fundo);
+  const video = $("video", fundo);
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false }); }
+  catch { fundo.remove(); return toast("Não consegui abrir a câmera. Libere a câmera para este site nas configurações do navegador.", true); }
+  video.srcObject = stream; await video.play().catch(() => {});
+  let nativo = null;
+  if ("BarcodeDetector" in window) { try { if ((await BarcodeDetector.getSupportedFormats()).includes("qr_code")) nativo = new BarcodeDetector({ formats: ["qr_code"] }); } catch {} }
+  const canvas = document.createElement("canvas"), ctx = canvas.getContext("2d", { willReadFrequently: true });
+  leitor = { fundo, stream, ativo: true, pausado: false, ultimo: "", ultimoEm: 0 };
+  $("#fecharLeitor", fundo).onclick = fecharLeitor;
+  const quadro = async () => {
+    if (!leitor || !leitor.ativo) return;
+    if (!leitor.pausado && video.readyState >= 2) {
+      let texto = null;
+      try {
+        if (nativo) { const r = await nativo.detect(video); if (r.length) texto = r[0].rawValue; }
+        else if (window.jsQR) {
+          const w = 640, h = Math.round(640 * video.videoHeight / video.videoWidth) || 480;
+          canvas.width = w; canvas.height = h; ctx.drawImage(video, 0, 0, w, h);
+          const r = jsQR(ctx.getImageData(0, 0, w, h).data, w, h, { inversionAttempts: "dontInvert" });
+          if (r) texto = r.data;
+        }
+      } catch {}
+      // Mesmo QR lido de novo em menos de 4 s: ignora (evita chamada repetida)
+      if (texto && !(texto === leitor.ultimo && Date.now() - leitor.ultimoEm < 4000)) { leitor.ultimo = texto; leitor.ultimoEm = Date.now(); leitor.pausado = true; await processarQr(texto); }
+    }
+    setTimeout(quadro, 150);
+  };
+  quadro();
+}
+function fecharLeitor() {
+  if (!leitor) return;
+  leitor.ativo = false;
+  leitor.stream.getTracks().forEach((t) => t.stop());
+  leitor.fundo.remove();
+  leitor = null;
+  carregar().catch(() => {});
+}
+function bipar(ok) {
+  try { navigator.vibrate && navigator.vibrate(ok ? 120 : [80, 60, 80]); } catch {}
+  try { const a = new (window.AudioContext || window.webkitAudioContext)(), o = a.createOscillator(); o.frequency.value = ok ? 880 : 220; o.connect(a.destination); o.start(); o.stop(a.currentTime + 0.15); } catch {}
+}
+function dadosPessoaQr(r) {
+  return `<div class="nome">${esc(r.nome || "")}</div>
+    ${r.nascimento ? `<div class="det">Nasc. <b>${esc(fmtData(r.nascimento))}</b> (${idade(r.nascimento)} anos)</div>` : ""}
+    ${r.documento ? `<div class="det">${esc(r.documento.tipo)} <b class="mono">${esc(fmtDoc(r.documento))}</b></div>` : ""}
+    ${r.tipo_nome ? `<div class="det">${esc(r.tipo_nome)}</div>` : ""}
+    <div class="det" style="margin-top:10px">Confira o documento antes de deixar passar.</div>`;
+}
+function telaResultado(cor, html) {
+  const el = document.createElement("div");
+  el.className = "leitor-res " + cor;
+  el.innerHTML = html;
+  document.body.appendChild(el);
+  return el;
+}
+const voltarALer = (el) => { el.remove(); if (leitor) leitor.pausado = false; };
+async function processarQr(texto) {
+  let r;
+  try { r = await api("/portaria/qr", { method: "POST", body: { codigo: texto } }); }
+  catch (e) {
+    bipar(false);
+    const el = telaResultado("vermelho", `<div class="grande">Erro</div><div class="det">${esc(e.message)}</div><button class="botao branco" id="resOk">Ler de novo</button>`);
+    $("#resOk", el).onclick = () => voltarALer(el); return;
+  }
+  if (r.resultado === "liberado") {
+    bipar(true);
+    const el = telaResultado("verde", `<div class="grande">LIBERADO</div>${dadosPessoaQr(r)}<button class="botao branco" id="resOk">Ler próximo</button>`);
+    $("#resOk", el).onclick = () => voltarALer(el); return;
+  }
+  if (r.resultado === "pagamento") {
+    bipar(true);
+    const el = telaResultado("laranja", `<div class="grande">RECEBER R$ ${esc(r.taxa)}</div><div class="det">Taxa de serviço</div>${dadosPessoaQr(r)}
+      <button class="botao branco" id="resPagar">Pagamento realizado, liberar</button><button class="botao leve" style="color:#fff;border-color:#fff" id="resCancelar">Cancelar</button>`);
+    $("#resCancelar", el).onclick = () => voltarALer(el);
+    $("#resPagar", el).onclick = async () => {
+      $("#resPagar", el).disabled = true;
+      try {
+        await api("/portaria/liberar", { method: "POST", body: { cadastro_id: r.cadastro_id, taxa_recebida: true, via: "qr" } });
+        el.remove(); bipar(true);
+        const ok = telaResultado("verde", `<div class="grande">LIBERADO</div><div class="det">R$ ${esc(r.taxa)} recebidos</div>${dadosPessoaQr(r)}<button class="botao branco" id="resOk">Ler próximo</button>`);
+        $("#resOk", ok).onclick = () => voltarALer(ok);
+      } catch (e) { toast(e.message, true); $("#resPagar", el).disabled = false; }
+    };
+    return;
+  }
+  bipar(false);
+  const titulo = { ja_entrou: "JÁ ENTROU", outro_luau: "OUTRO LUAU", cancelado: "CANCELADA", invalido: "QR INVÁLIDO" }[r.resultado] || "NÃO LIBERADO";
+  const el = telaResultado("vermelho", `<div class="grande">${titulo}</div><div class="det">${esc(r.mensagem || "")}</div>${r.nome ? dadosPessoaQr(r) : ""}<button class="botao branco" id="resOk">Ler de novo</button>`);
+  $("#resOk", el).onclick = () => voltarALer(el);
 }
 telaPin("portaria", carregar);
 </script>
