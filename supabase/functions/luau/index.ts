@@ -228,10 +228,15 @@ async function autenticar(req: Request, ev: Evento): Promise<Quem | null> {
   if (codigo === "casa") {
     for (const l of todos.filter((x) => x.casa)) {
       if (await confere(l, pin)) {
-        // Diretoria abrindo a tela de um usuário (x-como): age como ele (abas, cotas), com todos os poderes da diretoria
+        // Diretoria abrindo a tela de um usuário (x-como): entra como esse usuário
         const como = req.headers.get("x-como") || "";
         const alvo = como ? ev.usuarios.find((x) => x.codigo === como) : null;
-        if (alvo) return quemCasa(alvo.codigo, alvo.nome, alvo.abas || []);
+        if (alvo) {
+          // Entra exatamente como o usuário é (mesmas abas, cotas, lista e portaria); só vira diretoria se o próprio usuário for a diretoria
+          const lA = todos.find((x) => x.id === alvo.login_id);
+          if (lA && lA.casa) return quemCasa(alvo.codigo, alvo.nome, alvo.abas || []);
+          return { codigo: alvo.codigo, nome: alvo.nome, casa: false, abas: alvo.abas || [], lista: alvo.lista || "nao", portaria: !!alvo.portaria, admin: !!alvo.admin };
+        }
         // Se a diretoria tem usuário neste evento, age com ele (ex.: "admin" no Luau)
         const u = ev.usuarios.find((x) => x.login_id === l.id);
         return quemCasa(u ? u.codigo : "casa", u ? u.nome : "Diretoria", u ? u.abas || [] : []);
