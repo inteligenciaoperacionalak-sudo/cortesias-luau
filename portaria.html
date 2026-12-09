@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Portaria · Cortesias Tôa Tôa</title>
+<link rel="preconnect" href="https://wughmiprdbycsmkjsslj.supabase.co" crossorigin>
 <link rel="stylesheet" href="comum.css">
 <style>
 .so-imprime{display:none}
@@ -101,7 +102,10 @@ function renderLista() {
     try {
       const res = await api("/portaria/liberar", { method: "POST", body: { cadastro_id: b.dataset.liberar, taxa_recebida: !!b.dataset.taxa } });
       toast(res.sem_taxa ? "Liberado sem taxa (depois das " + estado.evento.taxa_ate + ")." : "Liberado.");
-      await carregar();
+      // Fluidez: marca na hora e atualiza os números em segundo plano
+      const c = estado.lista.find((x) => x.id === b.dataset.liberar);
+      if (c) { c.status = "presente"; c.liberado_em = res.liberado_em; c.liberado_por_nome = window.EU ? window.EU.usuario.nome : ""; c.taxa_recebida = !!b.dataset.taxa && !res.sem_taxa; renderLista(); }
+      carregar().catch(() => {});
     } catch (e) { toast(e.message, true); b.disabled = false; }
   });
   $$("[data-desfazer]").forEach((b) => b.onclick = async () => {
