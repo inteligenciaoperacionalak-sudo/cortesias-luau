@@ -26,7 +26,7 @@ function render() {
   $("main").innerHTML = `
     <div class="cards nao-imprime">
       <div class="card btn" data-ir="lista" data-filtro=""><div class="n">${r.total}</div><div class="r">na lista de ${D.luau_fmt}</div></div>
-      <div class="card btn destaque" data-ir="lista" data-filtro="presente"><div class="n">${r.presentes}</div><div class="r">entraram · ${r.presentes_premium} Premium · ${r.presentes_normal} Taxa de serviço</div></div>
+      <div class="card btn destaque" data-ir="lista" data-filtro="presente"><div class="n">${r.presentes}</div><div class="r">entraram · ${r.presentes_premium} Premium · ${r.presentes_camarote || 0} Camarote · ${r.presentes_normal} Taxa de serviço</div></div>
       <div class="card"><div class="n">${moeda(r.taxa_recebida)}</div><div class="r">recebidos de R$ ${D.taxa} (esperado ${moeda(r.taxa_esperada)})</div></div>
       <div class="card btn ${r.divergentes ? "alerta" : ""}" data-ir="lista" data-filtro="divergente"><div class="n">${r.divergentes}</div><div class="r">telefone diferente do link</div></div>
       <div class="card btn ${alertas ? "alerta" : ""}" data-ir="base" data-filtro="alerta"><div class="n">${alertas}</div><div class="r">pessoas com alerta (CPF repetido)</div></div>
@@ -75,7 +75,7 @@ function renderLista() {
         <button class="botao leve pequeno fixo" id="exportar">Exportar Excel</button>
         <button class="botao leve pequeno fixo" onclick="window.print()">Imprimir</button>
       </div>
-      <p class="pequeno">${r.total} na lista · ${r.presentes} entraram (${r.presentes_premium} Premium, ${r.presentes_normal} Taxa de serviço) · ${r.nao_compareceu} não compareceram · ${moeda(r.taxa_recebida)} recebidos · palco ${r.por_origem.palco}, comercial ${r.por_origem.hugo}, manual ${r.por_origem.admin}</p>
+      <p class="pequeno">${r.total} na lista · ${r.presentes} entraram (${r.presentes_premium} Premium, ${r.presentes_camarote || 0} Camarote, ${r.presentes_normal} Taxa de serviço) · ${r.nao_compareceu} não compareceram · ${moeda(r.taxa_recebida)} recebidos · palco ${r.por_origem.palco}, comercial ${r.por_origem.hugo}, manual ${r.por_origem.admin}</p>
       <div class="ferramentas nao-imprime">
         <input id="busca" placeholder="Buscar pelo nome…" value="${esc(busca)}">
         <select id="filtroLista"><option value="">Todos</option><option value="aguardando">Aguardando</option><option value="presente">Entraram</option><option value="nao_compareceu">Não compareceram</option><option value="divergente">Telefone diferente do link</option><option value="removido">Removidos</option></select>
@@ -119,7 +119,7 @@ async function cadastroManual() {
     { id: "nome", label: "Nome completo", obrigatorio: true },
     { id: "telefone", label: "WhatsApp", obrigatorio: true, mascara: "tel", tipo: "tel" },
     { id: "nascimento", label: "Data de nascimento", tipo: "date", obrigatorio: true },
-    { id: "tipo", label: "Tipo", tipo: "select", valor: "premium", opcoes: [{ v: "premium", n: "Vip Premium (grátis)" }, { v: "normal", n: "Taxa de serviço (R$ " + D.taxa + ")" }] },
+    { id: "tipo", label: "Tipo", tipo: "select", valor: "premium", opcoes: [{ v: "premium", n: "Vip Premium (grátis)" }, { v: "camarote", n: "Vip Camarote (grátis)" }, { v: "normal", n: "Taxa de serviço (R$ " + D.taxa + ")" }] },
     { id: "motivo", label: "Motivo", tipo: "textarea", obrigatorio: true, placeholder: "Por que está entrando sem link" },
   ], "Colocar na lista");
   if (!f) return;
@@ -191,7 +191,7 @@ function renderLinks() {
       <h2>Gerar link do administrativo</h2>
       <p class="pequeno">Para o Luau de <b>${esc(D.luau_fmt)}</b>, origem "Administrativo". Vale uma vez e vence sábado às 5h. Número é opcional (só para abrir a mensagem no WhatsApp).</p>
       <div class="linha">
-        <div><label>Tipo</label><select id="advTipo"><option value="premium">Vip Premium (grátis)</option><option value="normal">Taxa de serviço (R$ ${D.taxa} na portaria)</option></select></div>
+        <div><label>Tipo</label><select id="advTipo"><option value="premium">Vip Premium (grátis)</option><option value="camarote">Vip Camarote (grátis)</option><option value="normal">Taxa de serviço (R$ ${D.taxa} na portaria)</option></select></div>
         <div><label>WhatsApp (opcional)</label><input id="advTel" type="tel" inputmode="numeric" placeholder="(73) 99999-9999"></div>
         <div><label>Anotação (opcional)</label><input id="advNota" maxlength="80"></div>
       </div>
@@ -250,11 +250,11 @@ function renderLuaus() {
       <div class="linha nao-imprime" style="align-items:center"><h2 style="margin:0">Fechamento por Luau</h2><button class="botao leve pequeno fixo" id="exportar">Exportar Excel</button></div>
       <p class="pequeno">O lado das cortesias para o fechamento da noite: quantos entraram, quantos de cada tipo e quanto de R$ ${D.taxa} entrou. Cruze com os ingressos vendidos.</p>
       <div class="tabela-rolagem"><table>
-        <thead><tr><th>Luau</th><th>Situação</th><th>Na lista</th><th>Entraram</th><th>Premium</th><th>Taxa de serviço</th><th>R$ recebidos</th><th>Não compareceram</th><th>Palco</th><th>Comercial</th><th>Manual</th><th class="nao-imprime"></th></tr></thead>
-        <tbody>${D.luaus.map((l) => `<tr><td><b>${esc(fmtData(l.data))}</b></td><td><span class="selo ${l.status === "aberto" ? "aguardando" : ""}">${l.status}</span></td><td>${l.total}</td><td><b>${l.presentes}</b></td><td>${l.premium}</td><td>${l.normal}</td><td>${moeda(l.taxa_recebida)}</td><td>${l.nao_compareceu}</td><td>${l.palco}</td><td>${l.hugo}</td><td>${l.admin}</td><td class="nao-imprime"><button class="botao leve pequeno" data-ver="${l.id}">Ver lista</button></td></tr>`).join("")}</tbody>
+        <thead><tr><th>Luau</th><th>Situação</th><th>Na lista</th><th>Entraram</th><th>Premium</th><th>Camarote</th><th>Taxa de serviço</th><th>R$ recebidos</th><th>Não compareceram</th><th>Palco</th><th>Comercial</th><th>Manual</th><th class="nao-imprime"></th></tr></thead>
+        <tbody>${D.luaus.map((l) => `<tr><td><b>${esc(fmtData(l.data))}</b></td><td><span class="selo ${l.status === "aberto" ? "aguardando" : ""}">${l.status}</span></td><td>${l.total}</td><td><b>${l.presentes}</b></td><td>${l.premium}</td><td>${l.camarote || 0}</td><td>${l.normal}</td><td>${moeda(l.taxa_recebida)}</td><td>${l.nao_compareceu}</td><td>${l.palco}</td><td>${l.hugo}</td><td>${l.admin}</td><td class="nao-imprime"><button class="botao leve pequeno" data-ver="${l.id}">Ver lista</button></td></tr>`).join("")}</tbody>
       </table></div>
     </div>`;
-  $("#exportar").onclick = () => gerarXlsx("luaus-fechamento.xlsx", [{ nome: "Luaus", linhas: [["Luau", "Situação", "Na lista", "Entraram", "Premium", "Taxa de serviço", "R$ recebidos", "Não compareceram", "Palco", "Comercial", "Manual"], ...D.luaus.map((l) => [fmtData(l.data), l.status, l.total, l.presentes, l.premium, l.normal, l.taxa_recebida, l.nao_compareceu, l.palco, l.hugo, l.admin])] }]);
+  $("#exportar").onclick = () => gerarXlsx("luaus-fechamento.xlsx", [{ nome: "Luaus", linhas: [["Luau", "Situação", "Na lista", "Entraram", "Premium", "Camarote", "Taxa de serviço", "R$ recebidos", "Não compareceram", "Palco", "Comercial", "Manual"], ...D.luaus.map((l) => [fmtData(l.data), l.status, l.total, l.presentes, l.premium, l.camarote || 0, l.normal, l.taxa_recebida, l.nao_compareceu, l.palco, l.hugo, l.admin])] }]);
   $$("[data-ver]").forEach((b) => b.onclick = async () => {
     try { const r = await api("/luaus/" + b.dataset.ver); luauVisto = { luau: r.luau, luau_fmt: fmtData(r.luau), lista: r.lista, resumo: r.resumo, status: r.status }; aba = "lista"; busca = ""; filtroLista = ""; render(); }
     catch (e) { toast(e.message, true); }

@@ -58,6 +58,7 @@ textarea{min-height:70px;resize:vertical}
 .botao.pequeno{font-size:13px;padding:7px 12px;min-height:36px}
 .selo{display:inline-block;font-size:11px;font-weight:800;letter-spacing:.5px;text-transform:uppercase;padding:3px 8px;border-radius:999px;background:var(--areia);color:var(--marinho-esc);border:1px solid var(--areia-esc)}
 .selo.premium{background:var(--amarelo);border-color:var(--amarelo);color:var(--marinho-esc)}
+.selo.camarote{background:var(--marinho);border-color:var(--amarelo);color:var(--amarelo)}
 .selo.normal{background:var(--laranja);border-color:var(--laranja);color:#fff}
 .selo.presente{background:var(--verde);border-color:var(--verde);color:#fff}
 .selo.aguardando{background:var(--branco);border-color:var(--marinho);color:var(--marinho)}

@@ -1,7 +1,9 @@
 // Cortesias do Luau — comum às páginas: API, PIN, máscaras, utilidades
 const API = "https://wughmiprdbycsmkjsslj.supabase.co/functions/v1/luau/api";
 const NOMES_PERFIL = { palco: "Palco", hugo: "Coordenador Comercial", portaria: "Portaria", admin: "Administrativo" };
-const TIPO_NOME = { premium: "Vip Premium", normal: "Taxa de serviço" };
+const TIPO_NOME = { premium: "Vip Premium", normal: "Taxa de serviço", camarote: "Vip Camarote" };
+// Vip Premium e Vip Camarote são grátis; só a Taxa de serviço paga na portaria
+const gratis = (tipo) => tipo !== "normal";
 const STATUS_NOME = { aguardando: "Aguardando", presente: "Entrou", nao_compareceu: "Não compareceu", removido: "Removido", enviado: "Enviado", usado: "Usado", expirado: "Vencido", ativo: "Ativo", inativo: "Inativo" };
 const ORIGEM_NOME = { palco: "Palco", hugo: "Coord. Comercial", admin: "Administrativo" };
 
@@ -152,13 +154,13 @@ function mensagemWhats(link) {
   const url = linkCadastro(link.token);
   const data = fmtData(link.luau);
   const premium = link.tipo === "premium";
-  const beneficio = premium
+  const beneficio = gratis(link.tipo)
     ? "entrada 100% gratuita"
     : "entrada pagando só R$ " + link.taxa + " de *taxa de serviço* (na portaria)";
   // Palco: Vip Premium = sorteio; Taxa de serviço = colaborador do palco
   const origem = link.origem === "palco"
     ? (premium ? "Você foi sorteado(a) no palco e ganhou uma cortesia *Vip Premium*" : "Você ganhou uma cortesia de colaborador do palco")
-    : (premium ? "Você ganhou uma cortesia *Vip Premium*" : "Você ganhou uma cortesia");
+    : (link.tipo === "camarote" ? "Você ganhou uma cortesia *Vip Camarote*" : premium ? "Você ganhou uma cortesia *Vip Premium*" : "Você ganhou uma cortesia");
   return `${origem} para o Luau Tôa Tôa de sexta-feira, ${data} — ${beneficio}.\n\nFaça seu cadastro neste link (vale uma vez só):\n${url}\n\nDepois do cadastro, o seu ingresso com QR Code aparece na tela (dá para salvar na galeria ou em PDF) e fica neste mesmo link. Na portaria, apresente o QR e o documento que você usar no cadastro.`;
 }
 async function copiarTexto(texto, aviso = "Copiado.") {
@@ -262,7 +264,7 @@ const PREFIXO_QR = "LUAU-TOA:";
 function linkIngresso() { return new URL("ingresso.html", location.href).toString(); }
 function qrDoIngresso(g) { const q = qrcode(0, "M"); q.addData(PREFIXO_QR + g.codigo); q.make(); return q; }
 const COR = { marinho: "#1f2b6e", areia: "#f4e5bd", areiaClara: "#fbf5e3", amarelo: "#f1c24f", laranja: "#e8872b", texto: "#1a1f3a", suave: "#5b618a" };
-function textoBeneficio(g) { return g.tipo === "premium" ? "Entrada 100% gratuita" : "Pague R$ " + g.taxa + " de taxa de serviço na portaria"; }
+function textoBeneficio(g) { return g.tipo === "camarote" ? "Entrada 100% gratuita · acesso ao camarote" : gratis(g.tipo) ? "Entrada 100% gratuita" : "Pague R$ " + g.taxa + " de taxa de serviço na portaria"; }
 const nomeArquivoIngresso = (g, ext) => "ingresso-luau-" + g.luau.slice(8, 10) + "-" + g.luau.slice(5, 7) + "-" + g.nome.split(" ")[0].normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase() + "." + ext;
 
 // HTML do ingresso na tela + botões. Depois de inserir na página, chame ligarIngresso(g).
@@ -338,8 +340,8 @@ function imagemIngresso(g) {
   for (const l of quebrarLinhas(g.nome, W - 120, (t) => x.measureText(t).width)) { x.fillText(l, W / 2, y); y += 68; }
   y += 10;
   x.font = "800 44px " + fonte; const tipoL = x.measureText(g.tipo_nome).width + 60;
-  x.fillStyle = g.tipo === "premium" ? COR.amarelo : COR.laranja; x.fillRect((W - tipoL) / 2, y - 46, tipoL, 64);
-  x.fillStyle = g.tipo === "premium" ? COR.marinho : "#fff"; x.fillText(g.tipo_nome, W / 2, y + 2);
+  x.fillStyle = g.tipo === "premium" ? COR.amarelo : g.tipo === "camarote" ? COR.marinho : COR.laranja; x.fillRect((W - tipoL) / 2, y - 46, tipoL, 64);
+  x.fillStyle = g.tipo === "premium" ? COR.marinho : g.tipo === "camarote" ? COR.amarelo : "#fff"; x.fillText(g.tipo_nome, W / 2, y + 2);
   y += 86;
   x.fillStyle = COR.texto; x.font = "700 40px " + fonte;
   for (const l of quebrarLinhas(textoBeneficio(g), W - 120, (t) => x.measureText(t).width)) { x.fillText(l, W / 2, y); y += 52; }
@@ -382,7 +384,7 @@ function pdfIngresso(g) {
   ops.push("f");
   let y = yTopo - tam - 26;
   y = linhas(g.nome, 17, y, true, COR.marinho, 20) - 4;
-  texto(g.tipo_nome, 13, y, true, g.tipo === "premium" ? COR.marinho : COR.laranja); y -= 22;
+  texto(g.tipo_nome, 13, y, true, gratis(g.tipo) ? COR.marinho : COR.laranja); y -= 22;
   y = linhas(textoBeneficio(g), 11, y, true, COR.texto, 14) - 6;
   linhas("Mostre este QR e o seu " + g.documento.tipo + " na portaria. Vale só para você e só para este Luau.", 9, y, false, COR.suave, 12);
   const conteudo = ops.join("\n");

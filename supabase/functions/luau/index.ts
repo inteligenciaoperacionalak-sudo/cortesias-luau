@@ -24,6 +24,7 @@
 //     Portaria lê o QR (/api/portaria/qr): Vip Premium libera na hora; Taxa de serviço só depois do "Pagamento realizado, liberar".
 //     O documento continua sendo conferido fisicamente.
 //   - 09/12/2026: o PIN do Coordenador Comercial também abre a portaria (botão "Abrir a portaria" na tela dele).
+//   - 09/12/2026: terceiro tipo "camarote" (Vip Camarote): grátis, libera direto no QR. Só Coordenador Comercial e administrativo geram (o palco não).
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
@@ -40,7 +41,7 @@ const CORS: Record<string, string> = {
 };
 
 const PERFIS: Record<string, string> = { palco: "Palco", hugo: "Coordenador Comercial", portaria: "Portaria", admin: "Administrativo" };
-const TIPOS: Record<string, string> = { premium: "Vip Premium", normal: "Taxa de serviço" };
+const TIPOS: Record<string, string> = { premium: "Vip Premium", normal: "Taxa de serviço", camarote: "Vip Camarote" };
 const TAXA_PADRAO = 50;
 const COTA_PADRAO = 25;
 const COTA_COLAB_PADRAO = 15;
@@ -252,8 +253,10 @@ function resumoLista(lista: Awaited<ReturnType<typeof listaDoLuau>>) {
     nao_compareceu: ativos.filter((c) => c.status === "nao_compareceu").length,
     premium: ativos.filter((c) => c.tipo === "premium").length,
     normal: ativos.filter((c) => c.tipo === "normal").length,
+    camarote: ativos.filter((c) => c.tipo === "camarote").length,
     presentes_premium: presentes.filter((c) => c.tipo === "premium").length,
     presentes_normal: presentes.filter((c) => c.tipo === "normal").length,
+    presentes_camarote: presentes.filter((c) => c.tipo === "camarote").length,
     taxa_esperada: soma(presentes.filter((c) => c.tipo === "normal")),
     taxa_recebida: soma(presentes.filter((c) => c.tipo === "normal" && c.taxa_recebida)),
     por_origem: { palco: ativos.filter((c) => c.origem === "palco").length, hugo: ativos.filter((c) => c.origem === "hugo").length, admin: ativos.filter((c) => c.origem === "admin").length },
@@ -510,7 +513,7 @@ Deno.serve(async (req: Request) => {
       const r = resumoLista(lista);
       return json({
         luau: luau.data, luau_fmt: fmtData(luau.data),
-        resumo: { total: r.total, aguardando: r.aguardando, presentes: r.presentes, premium: r.premium, normal: r.normal, por_origem: r.por_origem },
+        resumo: { total: r.total, aguardando: r.aguardando, presentes: r.presentes, premium: r.premium, normal: r.normal, camarote: r.camarote, por_origem: r.por_origem },
         lista: lista.map((c) => ({ id: c.id, nome: c.nome, nome_busca: c.nome_busca, tipo: c.tipo, tipo_nome: c.tipo_nome, origem: c.origem, status: c.status, liberado_em: c.liberado_em })),
       });
     }
@@ -518,7 +521,7 @@ Deno.serve(async (req: Request) => {
       if (FECHADO) return FECHADO;
       if (!podeTela("hugo")) return json({ erro: "Só o Coordenador Comercial entra aqui." }, 403);
       const tipo = String(body.tipo || "");
-      if (!TIPOS[tipo]) return json({ erro: "Escolha Vip Premium ou Taxa de serviço." }, 400);
+      if (!TIPOS[tipo]) return json({ erro: "Escolha Vip Premium, Vip Camarote ou Taxa de serviço." }, 400);
       const { telefone, erro } = lerTelefone(body);
       if (erro) return json({ erro }, 400);
       if (telefone) {
@@ -624,7 +627,7 @@ Deno.serve(async (req: Request) => {
       for (const l of listaLuaus) {
         const cs = todosCads.filter((c) => c.luau_id === l.id && c.status !== "removido");
         const pres = cs.filter((c) => c.status === "presente");
-        luausSaida.push({ id: l.id, data: l.data, status: l.status, fechado_em: l.fechado_em, total: cs.length, presentes: pres.length, nao_compareceu: cs.filter((c) => c.status === "nao_compareceu").length, premium: pres.filter((c) => c.tipo === "premium").length, normal: pres.filter((c) => c.tipo === "normal").length, taxa_recebida: pres.filter((c) => c.tipo === "normal" && c.taxa_recebida).reduce((s, c) => s + taxaDe(c), 0), palco: cs.filter((c) => c.origem === "palco").length, hugo: cs.filter((c) => c.origem === "hugo").length, admin: cs.filter((c) => c.origem === "admin").length });
+        luausSaida.push({ id: l.id, data: l.data, status: l.status, fechado_em: l.fechado_em, total: cs.length, presentes: pres.length, nao_compareceu: cs.filter((c) => c.status === "nao_compareceu").length, premium: pres.filter((c) => c.tipo === "premium").length, normal: pres.filter((c) => c.tipo === "normal").length, camarote: pres.filter((c) => c.tipo === "camarote").length, taxa_recebida: pres.filter((c) => c.tipo === "normal" && c.taxa_recebida).reduce((s, c) => s + taxaDe(c), 0), palco: cs.filter((c) => c.origem === "palco").length, hugo: cs.filter((c) => c.origem === "hugo").length, admin: cs.filter((c) => c.origem === "admin").length });
       }
       return json({
         luau: luau.data, luau_fmt: fmtData(luau.data), taxa: TAXA, cota_palco: cota, cota_colab: cotaC,
@@ -648,7 +651,7 @@ Deno.serve(async (req: Request) => {
     if (p === "/api/admin/enviar" && req.method === "POST") {
       if (FECHADO) return FECHADO;
       const tipo = String(body.tipo || "");
-      if (!TIPOS[tipo]) return json({ erro: "Escolha Vip Premium ou Taxa de serviço." }, 400);
+      if (!TIPOS[tipo]) return json({ erro: "Escolha Vip Premium, Vip Camarote ou Taxa de serviço." }, 400);
       const { telefone, erro } = lerTelefone(body);
       if (erro) return json({ erro }, 400);
       const l = await gerarLink(luau, "admin", tipo, telefone, perfil, limpa(body.nota, 80) || null, !!body.qr);
@@ -669,7 +672,7 @@ Deno.serve(async (req: Request) => {
       const nascimento = String(body.nascimento || "");
       if (!dataOk(nascimento)) return json({ erro: "Data de nascimento inválida." }, 400);
       const tipo = String(body.tipo || "");
-      if (!TIPOS[tipo]) return json({ erro: "Escolha Vip Premium ou Taxa de serviço." }, 400);
+      if (!TIPOS[tipo]) return json({ erro: "Escolha Vip Premium, Vip Camarote ou Taxa de serviço." }, 400);
       const motivo = limpa(body.motivo, 200);
       if (motivo.length < 5) return json({ erro: "Escreva o motivo do cadastro manual." }, 400);
       const q = doc.cpf ? db.from("lu_pessoas").select("*").eq("cpf", doc.cpf) : db.from("lu_pessoas").select("*").eq("rg", doc.rg!);

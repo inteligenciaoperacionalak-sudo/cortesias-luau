@@ -44,7 +44,7 @@ function render() {
     <div class="cards">
       <div class="card btn ${filtro === "" ? "ativo" : ""}" data-f=""><div class="n">${r.total}</div><div class="r">na lista</div></div>
       <div class="card btn ${filtro === "aguardando" ? "ativo" : ""}" data-f="aguardando"><div class="n">${r.aguardando}</div><div class="r">ainda não entraram</div></div>
-      <div class="card btn destaque ${filtro === "presente" ? "ativo" : ""}" data-f="presente"><div class="n">${r.presentes}</div><div class="r">entraram · ${r.presentes_premium} Premium · ${r.presentes_normal} Taxa de serviço</div></div>
+      <div class="card btn destaque ${filtro === "presente" ? "ativo" : ""}" data-f="presente"><div class="n">${r.presentes}</div><div class="r">entraram · ${r.presentes_premium} Premium · ${r.presentes_camarote || 0} Camarote · ${r.presentes_normal} Taxa de serviço</div></div>
       <div class="card"><div class="n">${moeda(r.taxa_recebida)}</div><div class="r">R$ ${e.taxa} recebidos (${r.presentes_normal} × ${e.taxa})</div></div>
     </div>
     <div class="cartao">
@@ -110,7 +110,7 @@ async function imprimirLista() {
   $("#impressao").innerHTML = `<h2 class="imp">Luau Tôa Tôa · sexta ${esc(e.luau_fmt)} · lista de cortesias</h2>
     <p class="pequeno">Impresso em ${esc(agora)} · ${e.lista.length} nomes · Confira o documento. Taxa de serviço: receba R$ ${e.taxa} antes de deixar entrar.</p>
     <table class="tab-impressao"><thead><tr><th>#</th><th>Nome</th><th>Tipo</th><th>Nascimento</th><th>Documento</th><th>Situação</th><th class="caixa">Pago</th><th class="caixa">Entrou</th></tr></thead><tbody>
-    ${e.lista.map((c, i) => `<tr><td>${i + 1}</td><td><b>${esc(c.nome)}</b></td><td>${c.tipo === "normal" ? "Taxa R$ " + c.taxa : "Vip Premium"}</td><td>${esc(fmtData(c.nascimento))}</td><td>${esc(c.documento ? c.documento.tipo + " " + fmtDoc(c.documento) : "")}</td><td>${esc(situacaoTexto(c))}</td><td class="caixa">${c.tipo === "normal" ? "☐" : "—"}</td><td class="caixa">☐</td></tr>`).join("")}
+    ${e.lista.map((c, i) => `<tr><td>${i + 1}</td><td><b>${esc(c.nome)}</b></td><td>${c.tipo === "normal" ? "Taxa R$ " + c.taxa : esc(c.tipo_nome)}</td><td>${esc(fmtData(c.nascimento))}</td><td>${esc(c.documento ? c.documento.tipo + " " + fmtDoc(c.documento) : "")}</td><td>${esc(situacaoTexto(c))}</td><td class="caixa">${c.tipo === "normal" ? "☐" : "—"}</td><td class="caixa">☐</td></tr>`).join("")}
     </tbody></table>`;
   window.print();
 }

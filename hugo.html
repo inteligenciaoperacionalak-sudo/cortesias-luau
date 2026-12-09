@@ -27,14 +27,14 @@ async function carregar() {
 function render() {
   const e = estado;
   $("#topoSub").textContent = "Luau de sexta " + e.luau_fmt;
-  const premium = e.links.filter((l) => l.tipo === "premium").length, normal = e.links.length - premium;
+  const premium = e.links.filter((l) => l.tipo === "premium").length, camarote = e.links.filter((l) => l.tipo === "camarote").length, normal = e.links.length - premium - camarote;
   const tel = $("#tel") ? $("#tel").value : "", nota = $("#nota") ? $("#nota").value : "";
   $("main").innerHTML = `
     <a class="botao amarelo largo ler-qr nao-imprime" href="portaria.html">Abrir a portaria (ler QR e liberar entrada)</a>
     <div class="cards">
       <div class="card"><div class="n">${e.gerados}</div><div class="r">links gerados esta semana</div></div>
       <div class="card"><div class="n">${e.usados}</div><div class="r">cadastros concluídos</div></div>
-      <div class="card"><div class="n" style="font-size:16px;padding-top:6px">${premium} Premium · ${normal} Taxa de serviço</div><div class="r">vencem sábado 5h</div></div>
+      <div class="card"><div class="n" style="font-size:16px;padding-top:6px">${premium} Premium · ${camarote} Camarote · ${normal} Taxa de serviço</div><div class="r">vencem sábado 5h</div></div>
     </div>
     <div class="cartao nao-imprime">
       <h2>Enviar link de cadastro</h2>
@@ -42,6 +42,7 @@ function render() {
       <label>Tipo</label>
       <div class="linha">
         <button class="botao ${tipo === "premium" ? "amarelo" : "leve"}" data-tipo="premium">Vip Premium · entrada grátis</button>
+        <button class="botao ${tipo === "camarote" ? "amarelo" : "leve"}" data-tipo="camarote">Vip Camarote · entrada grátis</button>
         <button class="botao ${tipo === "normal" ? "laranja" : "leve"}" data-tipo="normal">Taxa de serviço · R$ ${e.taxa} na portaria</button>
       </div>
       <label>WhatsApp da pessoa (opcional — só para abrir a mensagem pronta)</label>
@@ -59,9 +60,9 @@ function render() {
     <div class="cartao">
       <h3>Lista do Luau de ${esc(lista.luau_fmt)}</h3>
       <p class="pequeno nao-imprime">Só para consulta: todos os nomes da lista deste Luau (palco, comercial e administrativo). A liberação é feita pela portaria.</p>
-      <p class="pequeno so-imprime">${lista.resumo.total} na lista (${lista.resumo.premium} Premium, ${lista.resumo.normal} Taxa de serviço) · ${lista.resumo.presentes} entraram · impressa em ${esc(fmtDataHoraCompleta(new Date().toISOString()))}</p>
+      <p class="pequeno so-imprime">${lista.resumo.total} na lista (${lista.resumo.premium} Premium, ${lista.resumo.camarote || 0} Camarote, ${lista.resumo.normal} Taxa de serviço) · ${lista.resumo.presentes} entraram · impressa em ${esc(fmtDataHoraCompleta(new Date().toISOString()))}</p>
       <div class="cards" style="margin-bottom:10px">
-        <div class="card btn ${filtro === "" ? "ativo" : ""}" data-f=""><div class="n">${lista.resumo.total}</div><div class="r">na lista · ${lista.resumo.premium} Premium · ${lista.resumo.normal} Taxa de serviço</div></div>
+        <div class="card btn ${filtro === "" ? "ativo" : ""}" data-f=""><div class="n">${lista.resumo.total}</div><div class="r">na lista · ${lista.resumo.premium} Premium · ${lista.resumo.camarote || 0} Camarote · ${lista.resumo.normal} Taxa de serviço</div></div>
         <div class="card btn ${filtro === "aguardando" ? "ativo" : ""}" data-f="aguardando"><div class="n">${lista.resumo.aguardando}</div><div class="r">ainda não entraram</div></div>
         <div class="card btn destaque ${filtro === "presente" ? "ativo" : ""}" data-f="presente"><div class="n">${lista.resumo.presentes}</div><div class="r">entraram</div></div>
       </div>
