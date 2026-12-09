@@ -104,10 +104,12 @@ async function telaPin(aoEntrar, opcoes = {}) {
   const main = $("main");
   let pub = null;
   try { pub = await eventosPublicos(); } catch (e) { main.innerHTML = `<div class="cartao"><div class="aviso erro">${esc(e.message)}</div></div>`; return; }
-  const ev = pub.eventos.find((x) => x.slug === EVENTO);
+  let ev = pub.eventos.find((x) => x.slug === EVENTO);
   const pedido = PARAMS.get("u");
   const todos = ev ? ev.usuarios.map((u) => u.codigo) : [];
-  const ordem = opcoes.somente || [...new Set([pedido, localStorage.getItem("ct_u_" + EVENTO), ...todos, "casa"].filter((c) => c && (c === "casa" || todos.includes(c))))];
+  // Todos os usuários (para a escolha do "criar PIN"); a entrada automática respeita o usuário pedido na URL
+  const escolhas = [...new Set([pedido, ...todos, "casa"].filter((c) => c && (c === "casa" || todos.includes(c))))];
+  const ordem = opcoes.somente || (pedido ? [pedido] : [...new Set([localStorage.getItem("ct_u_" + EVENTO), ...todos, "casa"].filter((c) => c && (c === "casa" || todos.includes(c))))]);
   const nomeU = (c) => c === "casa" ? "Diretoria" : (ev && ev.usuarios.find((u) => u.codigo === c) || {}).nome || c;
   const tentar = async (candidatos, pin) => {
     for (const c of candidatos) {
@@ -144,7 +146,7 @@ async function telaPin(aoEntrar, opcoes = {}) {
       <h3>Criar ou trocar o PIN</h3>
       <p class="pequeno">Precisa do PIN do setor de compras (o mesmo das cotações). Se o usuário estiver ligado a outros eventos, o PIN novo vale para todos.</p>
       <label>Usuário</label>
-      <select id="pcPerfil">${ordem.map((k) => `<option value="${esc(k)}" ${k === pedido ? "selected" : ""}>${esc(nomeU(k))}</option>`).join("")}</select>
+      <select id="pcPerfil">${(opcoes.somente || escolhas).map((k) => `<option value="${esc(k)}" ${k === pedido ? "selected" : ""}>${esc(nomeU(k))}</option>`).join("")}</select>
       <label>PIN do setor de compras</label>
       <input id="pcAdmin" type="password" inputmode="numeric" autocomplete="off">
       <label>Novo PIN (4 a 8 números)</label>
@@ -170,6 +172,8 @@ async function telaPin(aoEntrar, opcoes = {}) {
     try {
       await api("/pin", { method: "POST", body: { usuario: $("#pcPerfil").value, admin_pin: $("#pcAdmin").value, pin: $("#pcNovo").value } });
       sessionStorage.removeItem("ct_eventos");
+      // Atualiza a lista (o login novo passa a existir) para o PIN ficar salvo no aparelho na entrada
+      try { pub = await eventosPublicos(); ev = pub.eventos.find((x) => x.slug === EVENTO); } catch (x) {}
       toast("PIN salvo. Agora é só entrar.");
       $("#pinCriarBox").classList.add("oculto");
       campo.value = $("#pcNovo").value; $("#pcNovo").value = ""; $("#pcAdmin").value = "";

@@ -155,7 +155,7 @@ async function gerarQr() {
     mostrarQr(r.link, { titulo: a.rotulo + (r.restantes !== null ? " · restam " + r.restantes : ""), proximo: r.restantes === null || r.restantes > 0 ? gerarQr : null, aoFechar: carregar });
   } catch (x) { if (erro) { erro.textContent = x.message; erro.classList.remove("oculto"); } else toast(x.message, true); }
 }
-telaPin(carregar, { titulo: "Distribuir cortesias" });
+telaPin(carregar, { titulo: "Distribuir cortesias", precisa: (u) => u.abas > 0 || (u.lista && u.lista !== "nao") ? null : "Este usuário não distribui cortesias neste evento." });
 </script>
 </body>
 </html>

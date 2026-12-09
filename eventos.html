@@ -57,7 +57,7 @@ let seq = 0;
 const novoCodigo = (prefixo, existentes) => { let c; do { c = prefixo + (++seq); } while (existentes.includes(c)); return c; };
 function abrirEditor(ev) {
   const hoje = new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
-  E = ev ? JSON.parse(JSON.stringify({ slug: ev.slug, evento: { nome: ev.nome, status: ev.status, frequencia: ev.frequencia, dia_semana: ev.dia_semana ?? 5, data: ev.data || hoje, hora_inicio: ev.hora_inicio, fecha_dias: ev.fecha_dias, fecha_hora: ev.fecha_hora, open_bar: ev.open_bar, open_bar_ate: ev.open_bar_ate || "23:30" }, tipos: ev.tipos, usuarios: ev.usuarios.map((u) => ({ ...u, modo: "manter" })) }))
+  E = ev ? JSON.parse(JSON.stringify({ slug: ev.slug, evento: { nome: ev.nome, status: ev.status, frequencia: ev.frequencia, dia_semana: ev.dia_semana ?? 5, data: ev.data || hoje, hora_inicio: ev.hora_inicio, fecha_dias: ev.fecha_dias, fecha_hora: ev.fecha_hora, open_bar: ev.open_bar, open_bar_ate: ev.open_bar_ate || "23:30" }, tipos: ev.tipos, usuarios: ev.usuarios.map((u) => ({ ...u, modo: u.login_id ? "manter" : "novo" })) }))
     : { slug: null, evento: { nome: "", status: "ativo", frequencia: "unica", dia_semana: 5, data: hoje, hora_inicio: "22:00", fecha_dias: 1, fecha_hora: "04:00", open_bar: false, open_bar_ate: "23:30" },
         tipos: [{ codigo: "vip", nome: "Vip", cor: "amarelo", taxa: 0, so_open_bar: false, beneficio: "" }],
         usuarios: [

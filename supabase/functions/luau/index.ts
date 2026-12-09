@@ -219,7 +219,7 @@ function bloqueio(ev: Evento, ed: Edicao): string | null {
 
 // ---------------------------------------------------------------- login ---
 const confere = async (l: Login, pin: string) => !!l.pin_hash && (await sha256(l.prefixo + pin)) === l.pin_hash;
-const quemCasa = (codigo: string, nome: string): Quem => ({ codigo, nome, casa: true, abas: [], lista: "completa", portaria: true, admin: true });
+const quemCasa = (codigo: string, nome: string, abas: Aba[] = []): Quem => ({ codigo, nome, casa: true, abas, lista: "completa", portaria: true, admin: true });
 async function autenticar(req: Request, ev: Evento): Promise<Quem | null> {
   const codigo = req.headers.get("x-usuario") || req.headers.get("x-perfil") || "";
   const pin = req.headers.get("x-pin") || "";
@@ -230,7 +230,7 @@ async function autenticar(req: Request, ev: Evento): Promise<Quem | null> {
       if (await confere(l, pin)) {
         // Se a diretoria tem usuário neste evento, age com ele (ex.: "admin" no Luau)
         const u = ev.usuarios.find((x) => x.login_id === l.id);
-        return quemCasa(u ? u.codigo : "casa", u ? u.nome : "Diretoria");
+        return quemCasa(u ? u.codigo : "casa", u ? u.nome : "Diretoria", u ? u.abas || [] : []);
       }
     }
     await espera(400);
@@ -239,7 +239,7 @@ async function autenticar(req: Request, ev: Evento): Promise<Quem | null> {
   const u = ev.usuarios.find((x) => x.codigo === codigo);
   const l = u && todos.find((x) => x.id === u.login_id);
   if (!u || !l || !(await confere(l, pin))) { await espera(400); return null; }
-  if (l.casa) return quemCasa(u.codigo, u.nome);
+  if (l.casa) return quemCasa(u.codigo, u.nome, u.abas || []);
   return { codigo: u.codigo, nome: u.nome, casa: false, abas: u.abas || [], lista: u.lista || "nao", portaria: !!u.portaria, admin: !!u.admin };
 }
 async function pinCompras(v: unknown): Promise<string | null> {
@@ -479,10 +479,10 @@ Deno.serve(async (req: Request) => {
       const casa = ls.find((l) => l.casa);
       return json({
         empresa: empresa || "", casa_login: casa ? casa.id : null,
-        eventos: lista.filter((ev) => ev.status === "ativo").map((ev) => {
+        eventos: lista.filter((ev) => ev.status === "ativo" && !(ev.frequencia === "unica" && encerrado(ev, edicaoAtual(ev)))).map((ev) => {
           const data = edicaoAtual(ev);
           return {
-            ...evInfo(ev, data), tipos: undefined,
+            ...evInfo(ev, data), tipos: undefined, fim_taxa: undefined, taxa_ate: undefined,
             usuarios: ev.usuarios.map((u) => {
               const l = ls.find((x) => x.id === u.login_id);
               return { codigo: u.codigo, nome: u.nome, login: u.login_id, tem_pin: !!(l && l.pin_hash), tela: u.admin || (l && l.casa) ? "painel" : u.abas && u.abas.length ? "distribuir" : u.portaria ? "portaria" : "distribuir" };
@@ -539,7 +539,7 @@ Deno.serve(async (req: Request) => {
       return json({
         empresa: empresa || "", status: st, evento: ev.nome, slug: ev.slug, origem: lk.origem, tipo: lk.tipo, tipo_nome: t.nome, cor: t.cor, taxa: t.taxa,
         beneficio: t.beneficio || "", luau: data, luau_fmt: fmtData(data), dia: DIAS_CURTO[diaDaSemana(data)], dia_longo: DIAS[diaDaSemana(data)],
-        pede_observacao: aba ? !!aba.pede_obs : true, ingresso,
+        pede_observacao: aba ? !!aba.pede_obs : lk.origem !== "palco", ingresso,
       });
     }
 
@@ -595,7 +595,7 @@ Deno.serve(async (req: Request) => {
       if (!dataOk(nascimento) || nascimento >= ed.data || nascimento < "1900-01-01") return json({ erro: "Data de nascimento inválida." }, 400);
       const observacao = limpa(body.observacao, 200) || null;
       const aba = abaDe(ev, lk);
-      if ((aba ? aba.pede_obs : true) && !observacao) return json({ erro: "Escreva por que você tem acesso à cortesia (ex.: sua profissão ou parceria)." }, 400);
+      if ((aba ? aba.pede_obs : lk.origem !== "palco") && !observacao) return json({ erro: "Escreva por que você tem acesso à cortesia (ex.: sua profissão ou parceria)." }, 400);
 
       // Pessoa: pelo documento; se não achar, por telefone + nascimento (mesma pessoa com o outro documento)
       let pes = ((await pessoaPorDoc(doc)).data as Pessoa | null) || null;
@@ -738,7 +738,7 @@ Deno.serve(async (req: Request) => {
       const pes = pp as Pessoa | null;
       const tC = tipoDe(evC, cc.tipo);
       const dados = { cadastro_id: cc.id, nome: pes ? pes.nome : "(excluído)", nascimento: pes ? pes.nascimento : null, documento: pes ? docDe(pes) : null, tipo: cc.tipo, tipo_nome: tC.nome, cor: tC.cor, taxa: taxaDe(evC, cc) };
-      if (cc.evento_id !== ev.id) return json({ resultado: "outro_evento", mensagem: "Este ingresso é do " + evC.nome + ", não deste evento.", ...dados });
+      if (cc.evento_id !== ev.id) return json({ resultado: "outro_evento", mensagem: "Este ingresso é do " + evC.nome + ", não deste evento." });
       if (cc.luau_id !== ed.id) {
         const { data: outro } = await db.from("lu_luaus").select("data").eq("id", cc.luau_id).maybeSingle();
         return json({ resultado: "outro_luau", mensagem: "Este ingresso é de " + (outro ? fmtData((outro as { data: string }).data) : "outra data") + ".", ...dados });
@@ -785,31 +785,50 @@ Deno.serve(async (req: Request) => {
           if (erroCompras) return json({ erro: erroCompras + " (necessário para criar PIN)" }, 401);
         }
         const linha = v.linha! as Record<string, any>;
-        // PINs novos: cada usuário com PIN novo ganha um login próprio (ou atualiza o seu, se não for compartilhado)
+        // PINs novos: 1) confere tudo antes de gravar (inclusive dois usuários com o mesmo PIN no mesmo pedido)
+        const todosLogins = await logins(true);
+        const planos: { u: Usuario; pin: string; login: Login | null }[] = [];
+        const vistos = new Map<string, string>();
         for (const { codigo, pin } of v.pins!) {
           const u = (linha.usuarios as Usuario[]).find((x) => x.codigo === codigo)!;
+          if (vistos.has(pin)) return json({ erro: "O PIN escolhido para " + u.nome + " é o mesmo de " + vistos.get(pin) + ". Cada usuário precisa de um PIN diferente." }, 400);
+          vistos.set(pin, u.nome);
           const compartilhado = u.login_id && lista.some((e) => e.usuarios.some((x) => x.login_id === u.login_id && !(atual && e.id === atual.id && x.codigo === codigo)));
-          let login = u.login_id && !compartilhado ? (await logins(true)).find((l) => l.id === u.login_id) || null : null;
+          const login = u.login_id && !compartilhado ? todosLogins.find((l) => l.id === u.login_id) || null : null;
           const dono = await pinEmUso(pin, login ? login.id : null);
           if (dono) return json({ erro: "O PIN escolhido para " + u.nome + " já é o de " + dono + ". Escolha outro." }, 400);
-          if (!login) {
-            const { data: novo } = await db.from("ct_logins").insert({ nome: u.nome + " (" + linha.nome + ")", prefixo: "toa:" + gerarToken(10) + ":" }).select("*").single();
-            login = novo as Login;
-          }
-          await db.from("ct_logins").update({ pin_hash: await sha256(login.prefixo + pin) }).eq("id", login.id);
-          u.login_id = login.id;
+          planos.push({ u, pin, login });
         }
+        // 2) grava os logins (login próprio novo, ou atualiza o do usuário se não for compartilhado)
+        const criados: string[] = [];
+        const antigos: { id: string; pin_hash: string | null }[] = [];
+        for (const pl of planos) {
+          let login = pl.login;
+          if (!login) {
+            const { data: novo } = await db.from("ct_logins").insert({ nome: pl.u.nome + " (" + linha.nome + ")", prefixo: "toa:" + gerarToken(10) + ":" }).select("*").single();
+            login = novo as Login;
+            criados.push(login.id);
+          } else antigos.push({ id: login.id, pin_hash: login.pin_hash });
+          await db.from("ct_logins").update({ pin_hash: await sha256(login.prefixo + pl.pin) }).eq("id", login.id);
+          pl.u.login_id = login.id;
+        }
+        // 3) se o evento não salvar, desfaz os logins (para não sobrar PIN "fantasma")
+        const desfazer = async () => {
+          if (criados.length) await db.from("ct_logins").delete().in("id", criados);
+          for (const a of antigos) await db.from("ct_logins").update({ pin_hash: a.pin_hash }).eq("id", a.id);
+          limparCache();
+        };
         let salvo: Evento;
         if (atual) {
           const { data, error } = await db.from("ct_eventos").update(linha).eq("id", atual.id).select("*").single();
-          if (error || !data) return json({ erro: "Não consegui salvar o evento." }, 500);
+          if (error || !data) { await desfazer(); return json({ erro: "Não consegui salvar o evento." }, 500); }
           salvo = data as Evento;
           await log(salvo, quem.codigo, "editar_evento", { evento: salvo.nome });
         } else {
           let slug = slugify(String(linha.nome)) || "evento";
           while (lista.some((e) => e.slug === slug)) slug = slug.slice(0, 26) + "-" + gerarToken(3).toLowerCase();
           const { data, error } = await db.from("ct_eventos").insert({ ...linha, slug, qr_prefixo: "TOA", ordem: lista.length + 1 }).select("*").single();
-          if (error || !data) return json({ erro: "Não consegui criar o evento." }, 500);
+          if (error || !data) { await desfazer(); return json({ erro: "Não consegui criar o evento." }, 500); }
           salvo = data as Evento;
           await log(salvo, quem.codigo, "criar_evento", { evento: salvo.nome });
         }
