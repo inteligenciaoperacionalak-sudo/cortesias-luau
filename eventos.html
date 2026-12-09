@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Eventos · Cortesias Tôa Tôa</title>
+<link rel="stylesheet" href="comum.css">
+</head>
+<body>
+<header class="topo"></header>
+<div class="faixa"></div>
+<main class="estreito"></main>
+<script src="comum.js"></script>
+<script>
+// Diretoria: lista de eventos + "Criar evento" / "Configurar" com abas (Geral, Horários, Tipos, Usuários, Mensagens).
+montarTopo("Eventos", "Diretoria");
+const DIAS = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"];
+const CORES = [["amarelo", "Amarelo"], ["marinho", "Azul-marinho"], ["laranja", "Laranja"], ["verde", "Verde"], ["vermelho", "Vermelho"], ["areia", "Areia"]];
+let L = null, E = null, abaEd = "geral";
+
+async function carregar() {
+  L = await api("/casa/eventos");
+  const editar = PARAMS.get("editar");
+  if (editar && !E) { const ev = L.eventos.find((x) => x.slug === editar); if (ev) return abrirEditor(ev); }
+  E ? renderEditor() : renderLista();
+}
+
+// ---------------------------------------------------------------- lista
+function statusSelo(ev) {
+  if (ev.status !== "ativo") return `<span class="selo inativo">Inativo</span>`;
+  return ev.info.acontecendo ? `<span class="selo acontecendo">Acontecendo</span>` : `<span class="selo ativo">Ativo</span>`;
+}
+function renderLista() {
+  E = null;
+  $("main").innerHTML = `
+    <button class="botao amarelo largo" id="criar">+ Criar evento</button>
+    <div style="margin-top:14px">${L.eventos.map((ev) => `
+      <div class="evento-cartao">
+        <h3>${esc(ev.nome)} ${statusSelo(ev)}</h3>
+        <div class="pequeno">${ev.frequencia === "semanal" ? "Toda " + esc(ev.info.dia) + " · próxima " : "Data única · "}<b>${esc(ev.info.edicao_fmt)}</b> às ${esc(ev.hora_inicio)} · encerra ${esc(ev.fecha_hora)}${ev.fecha_dias ? " (+" + ev.fecha_dias + " dia)" : ""}${ev.open_bar ? " · open bar até " + esc(ev.open_bar_ate) : ""}</div>
+        <div class="pequeno">${ev.tipos.map((t) => seloTipo({ cor: t.cor, nome: t.nome + (t.taxa ? " R$ " + t.taxa : "") })).join(" ")}</div>
+        <div class="pequeno" style="margin-top:4px">Usuários: ${ev.usuarios.map((u) => esc(u.nome)).join(", ")}</div>
+        <div class="usuarios">
+          <button class="botao" data-config="${esc(ev.slug)}">Configurar</button>
+          <a class="botao leve" href="painel.html?e=${encodeURIComponent(ev.slug)}&u=casa">Abrir painel</a>
+        </div>
+      </div>`).join("")}</div>
+    <p class="centro pequeno"><a href="index.html">voltar</a> · <a href="#" id="sair">sair deste aparelho</a></p>`;
+  $("#criar").onclick = () => abrirEditor(null);
+  $$("[data-config]").forEach((b) => b.onclick = () => abrirEditor(L.eventos.find((x) => x.slug === b.dataset.config)));
+  $("#sair").onclick = (x) => { x.preventDefault(); sair(); };
+}
+
+// ---------------------------------------------------------------- editor
+let seq = 0;
+const novoCodigo = (prefixo, existentes) => { let c; do { c = prefixo + (++seq); } while (existentes.includes(c)); return c; };
+function abrirEditor(ev) {
+  const hoje = new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
+  E = ev ? JSON.parse(JSON.stringify({ slug: ev.slug, evento: { nome: ev.nome, status: ev.status, frequencia: ev.frequencia, dia_semana: ev.dia_semana ?? 5, data: ev.data || hoje, hora_inicio: ev.hora_inicio, fecha_dias: ev.fecha_dias, fecha_hora: ev.fecha_hora, open_bar: ev.open_bar, open_bar_ate: ev.open_bar_ate || "23:30" }, tipos: ev.tipos, usuarios: ev.usuarios.map((u) => ({ ...u, modo: "manter" })) }))
+    : { slug: null, evento: { nome: "", status: "ativo", frequencia: "unica", dia_semana: 5, data: hoje, hora_inicio: "22:00", fecha_dias: 1, fecha_hora: "04:00", open_bar: false, open_bar_ate: "23:30" },
+        tipos: [{ codigo: "vip", nome: "Vip", cor: "amarelo", taxa: 0, so_open_bar: false, beneficio: "" }],
+        usuarios: [
+          { codigo: "promoter", nome: "Promoter", modo: "novo", abas: [{ id: "vip", rotulo: "Vip", tipo: "vip", cota: 20, pede_obs: false, alerta: true, mensagem: "" }], lista: "resumida", portaria: false, admin: false },
+          { codigo: "portaria", nome: "Portaria", modo: "novo", abas: [], lista: "nao", portaria: true, admin: false },
+        ] };
+  abaEd = "geral";
+  renderEditor();
+}
+// Grava no estado E o valor de um campo (data-k="evento.nome", "tipos.0.taxa", "usuarios.1.abas.0.cota"...)
+function gravar(el) {
+  const partes = el.dataset.k.split("."); let o = E;
+  for (const p of partes.slice(0, -1)) o = o[p];
+  const ult = partes[partes.length - 1];
+  o[ult] = el.type === "checkbox" ? el.checked : el.dataset.num !== undefined ? (el.value === "" ? null : Number(el.value)) : el.value;
+}
+const v = (x) => esc(x ?? "");
+const campo = (k, rotulo, valor, extra = "") => `<div><label>${rotulo}</label><input data-k="${k}" value="${v(valor)}" ${extra}></div>`;
+const check = (k, rotulo, valor) => `<label class="check"><input type="checkbox" data-k="${k}" ${valor ? "checked" : ""}> ${rotulo}</label>`;
+const sel = (k, rotulo, valor, opcoes, extra = "") => `<div><label>${rotulo}</label><select data-k="${k}" ${extra}>${opcoes.map(([o, n]) => `<option value="${v(o)}" ${String(o) === String(valor) ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></div>`;
+
+function renderEditor() {
+  const e = E.evento;
+  const abas = [["geral", "Geral"], ["horarios", "Horários"], ["tipos", "Tipos de cortesia"], ["usuarios", "Usuários"], ["mensagens", "Mensagens"]];
+  $("main").innerHTML = `
+    <div class="cartao marinho"><h2>${E.slug ? "Configurar " + esc(e.nome) : "Criar evento"}</h2><p class="pequeno" style="color:var(--areia)">Mudanças valem dali para frente. Links e cadastros já feitos guardam o tipo e o valor que tinham.</p></div>
+    <div class="abas">${abas.map(([k, n]) => `<button class="${abaEd === k ? "ativa" : ""}" data-ed="${k}">${n}</button>`).join("")}</div>
+    <div class="cartao" id="edConteudo"></div>
+    <div id="edErro" class="aviso erro oculto"></div>
+    <div class="linha" style="margin:12px 0 20px"><button class="botao leve" id="cancelar">Cancelar</button><button class="botao amarelo" id="salvar">${E.slug ? "Salvar configuração" : "Criar evento"}</button></div>`;
+  $$("[data-ed]").forEach((b) => b.onclick = () => { abaEd = b.dataset.ed; renderEditor(); });
+  $("#cancelar").onclick = () => { history.replaceState(null, "", "eventos.html"); renderLista(); };
+  $("#salvar").onclick = salvar;
+  const c = $("#edConteudo");
+  const opTipos = E.tipos.map((t) => [t.codigo, t.nome || "(sem nome)"]);
+  if (abaEd === "geral") c.innerHTML = `
+    <div class="linha">${campo("evento.nome", "Nome do evento", e.nome, 'maxlength="60" placeholder="Ex.: Réveillon Tôa Tôa"')}
+    ${sel("evento.status", "Status", e.status, [["ativo", "Ativo"], ["inativo", "Inativo"]])}</div>
+    <div class="linha">${sel("evento.frequencia", "Frequência", e.frequencia, [["semanal", "Toda semana"], ["unica", "Data única"]], 'data-re="1"')}
+    ${e.frequencia === "semanal" ? sel("evento.dia_semana", "Dia da semana", e.dia_semana, DIAS.map((d, i) => [i, d]), "data-num") : campo("evento.data", "Data", e.data, 'type="date"')}</div>
+    <p class="pequeno">"Acontecendo" aparece sozinho durante a noite do evento. Evento de data única fica Inativo sozinho depois do encerramento.</p>`;
+  if (abaEd === "horarios") c.innerHTML = `
+    <div class="linha">${campo("evento.hora_inicio", "Começa às", e.hora_inicio, 'type="time"')}
+    ${sel("evento.fecha_dias", "Encerra", e.fecha_dias, [[0, "No mesmo dia"], [1, "No dia seguinte"], [2, "Dois dias depois"]], "data-num")}
+    ${campo("evento.fecha_hora", "Encerra às", e.fecha_hora, 'type="time"')}</div>
+    <p class="pequeno">No encerramento os links vencem, quem não entrou vira "não compareceu" e (evento semanal) abre a lista da semana seguinte. A portaria libera até esse horário.</p>
+    ${check("evento.open_bar", "Tem open bar", e.open_bar)}
+    ${e.open_bar ? `<div class="linha">${campo("evento.open_bar_ate", "Open bar até", e.open_bar_ate, 'type="time"')}</div><p class="pequeno">Tipos marcados "cobra só até o fim do open bar" entram sem pagar depois desse horário. Informação interna: o convidado não vê.</p>` : ""}`;
+  if (abaEd === "tipos") c.innerHTML = E.tipos.map((t, i) => `
+    <div class="editor-bloco">
+      <div class="linha">${campo(`tipos.${i}.nome`, "Nome", t.nome, 'maxlength="40"')}
+      ${sel(`tipos.${i}.cor`, "Cor", t.cor, CORES)}
+      ${campo(`tipos.${i}.taxa`, "Taxa na portaria (R$; 0 = grátis)", t.taxa, 'type="number" min="0" data-num')}</div>
+      ${campo(`tipos.${i}.beneficio`, "Benefício extra (opcional, ex.: acesso ao camarote)", t.beneficio, 'maxlength="60"')}
+      ${e.open_bar ? check(`tipos.${i}.so_open_bar`, "Cobra só até o fim do open bar", t.so_open_bar) : ""}
+      ${E.tipos.length > 1 ? `<button class="botao leve pequeno" data-rmtipo="${i}">Remover tipo</button>` : ""}
+    </div>`).join("") + `<button class="botao" id="addTipo">+ Tipo de cortesia</button>`;
+  if (abaEd === "usuarios") c.innerHTML = `<p class="pequeno">Cada usuário tem o seu PIN. Para não criar outro PIN, ligue ao login de um usuário de outro evento (a pessoa entra nos dois com o mesmo PIN).</p>` + E.usuarios.map((u, i) => `
+    <div class="editor-bloco">
+      <div class="linha">${campo(`usuarios.${i}.nome`, "Nome na tela", u.nome, 'maxlength="40"')}
+      ${sel(`usuarios.${i}.modo`, "PIN", u.modo, [...(u.login_id ? [["manter", "Manter o PIN atual"]] : []), ["novo", "Criar PIN novo"], ["ligar", "Ligar ao login de outro usuário"]], 'data-re="1"')}</div>
+      ${u.modo === "novo" ? `<div class="linha">${campo(`usuarios.${i}.pin_novo`, "PIN novo (4 a 8 números)", u.pin_novo, 'type="password" inputmode="numeric" autocomplete="off"')}</div><p class="pequeno">${u.login_id ? "Se o login for compartilhado com outro evento, ele ganha um login só dele." : "Sem PIN agora, dá para criar depois na tela de entrada (com o PIN do setor de compras)."}</p>` : ""}
+      ${u.modo === "ligar" ? sel(`usuarios.${i}.ligar_login`, "Usar o mesmo login (PIN) de", u.ligar_login || "", [["", "Escolha…"], ...L.logins.filter((l) => l.tem_pin).map((l) => [l.id, l.nome + (l.usado_por.length ? " — " + l.usado_por.join(", ") : "")])]) : ""}
+      <div class="linha">${sel(`usuarios.${i}.lista`, "Ver a lista", u.lista, [["nao", "Não"], ["resumida", "Resumida (só nome e tipo)"], ["completa", "Completa (com documentos)"]])}</div>
+      ${check(`usuarios.${i}.portaria`, "Opera a portaria (lê QR e libera)", u.portaria)}
+      ${check(`usuarios.${i}.admin`, "Administra o evento (painel)", u.admin)}
+      <h4 style="margin:10px 0 4px">Abas de cortesia que este usuário envia</h4>
+      ${(u.abas || []).map((a, j) => `<div class="linha" style="align-items:flex-end">
+        ${campo(`usuarios.${i}.abas.${j}.rotulo`, "Nome da aba", a.rotulo, 'maxlength="30"')}
+        ${sel(`usuarios.${i}.abas.${j}.tipo`, "Tipo", a.tipo, opTipos)}
+        ${campo(`usuarios.${i}.abas.${j}.cota`, "Cota por data (vazio = sem cota)", a.cota, 'type="number" min="0" data-num')}
+        <div>${check(`usuarios.${i}.abas.${j}.pede_obs`, "Pede observação", a.pede_obs)}${check(`usuarios.${i}.abas.${j}.alerta`, "Alerta de repetição", a.alerta)}</div>
+        <button class="botao leve pequeno" data-rmaba="${i}.${j}">Remover</button></div>`).join("") || `<p class="pequeno">Nenhuma (este usuário não envia links).</p>`}
+      <div class="linha"><button class="botao leve pequeno" data-addaba="${i}">+ Aba</button>${E.usuarios.length > 1 ? `<button class="botao leve pequeno" data-rmus="${i}">Remover usuário</button>` : ""}</div>
+    </div>`).join("") + `<button class="botao" id="addUs">+ Usuário</button>`;
+  if (abaEd === "mensagens") {
+    const abasUs = E.usuarios.flatMap((u, i) => (u.abas || []).map((a, j) => ({ u, a, i, j })));
+    c.innerHTML = `<p class="pequeno">Primeira frase da mensagem do WhatsApp de cada aba. O resto (data, benefício, link de cadastro e instruções do ingresso) o sistema completa. Vazio = "Você ganhou uma cortesia *Tipo*".</p>` +
+      (abasUs.length ? abasUs.map(({ u, a, i, j }) => `<div class="editor-bloco"><label>${esc(u.nome)} · ${esc(a.rotulo)}</label><textarea data-k="usuarios.${i}.abas.${j}.mensagem" maxlength="200" placeholder="Você ganhou uma cortesia *${esc((E.tipos.find((t) => t.codigo === a.tipo) || {}).nome || "")}*">${v(a.mensagem)}</textarea></div>`).join("") : `<p>Nenhuma aba de envio configurada.</p>`);
+  }
+  $$("[data-k]", c).forEach((el) => { el.addEventListener(el.tagName === "SELECT" || el.type === "checkbox" ? "change" : "input", () => { gravar(el); if (el.dataset.re || el.type === "checkbox" || el.tagName === "SELECT" && el.dataset.k.endsWith(".modo")) renderEditor(); }); });
+  if ($("#addTipo")) $("#addTipo").onclick = () => { E.tipos.push({ codigo: novoCodigo("tipo", E.tipos.map((t) => t.codigo)), nome: "", cor: "laranja", taxa: 0, so_open_bar: false, beneficio: "" }); renderEditor(); };
+  $$("[data-rmtipo]").forEach((b) => b.onclick = () => { const t = E.tipos[Number(b.dataset.rmtipo)]; if (E.usuarios.some((u) => (u.abas || []).some((a) => a.tipo === t.codigo))) return toast("Esse tipo está em uso numa aba de usuário. Troque a aba antes.", true); E.tipos.splice(Number(b.dataset.rmtipo), 1); renderEditor(); });
+  if ($("#addUs")) $("#addUs").onclick = () => { E.usuarios.push({ codigo: novoCodigo("usuario", E.usuarios.map((u) => u.codigo)), nome: "", modo: "novo", abas: [], lista: "nao", portaria: false, admin: false }); renderEditor(); };
+  $$("[data-rmus]").forEach((b) => b.onclick = () => { E.usuarios.splice(Number(b.dataset.rmus), 1); renderEditor(); });
+  $$("[data-addaba]").forEach((b) => b.onclick = () => { const u = E.usuarios[Number(b.dataset.addaba)]; u.abas = u.abas || []; u.abas.push({ id: novoCodigo("aba", u.abas.map((a) => a.id)), rotulo: E.tipos[0].nome, tipo: E.tipos[0].codigo, cota: null, pede_obs: true, alerta: true, mensagem: "" }); renderEditor(); });
+  $$("[data-rmaba]").forEach((b) => b.onclick = () => { const [i, j] = b.dataset.rmaba.split(".").map(Number); E.usuarios[i].abas.splice(j, 1); renderEditor(); });
+}
+
+async function salvar() {
+  const erro = $("#edErro"); erro.classList.add("oculto");
+  const usuarios = E.usuarios.map((u) => ({ codigo: u.codigo, nome: u.nome, abas: u.abas || [], lista: u.lista, portaria: !!u.portaria, admin: !!u.admin,
+    pin_novo: u.modo === "novo" && u.pin_novo ? u.pin_novo : undefined, ligar_login: u.modo === "ligar" ? u.ligar_login || undefined : undefined }));
+  if (E.usuarios.some((u) => u.modo === "ligar" && !u.ligar_login)) { erro.textContent = "Escolha o login para ligar em todos os usuários marcados \"Ligar\"."; erro.classList.remove("oculto"); return; }
+  const corpo = { slug: E.slug || undefined, evento: E.evento, tipos: E.tipos, usuarios };
+  if (usuarios.some((u) => u.pin_novo)) {
+    const f = await modalForm("PIN do setor de compras", [{ id: "admin_pin", label: "Para criar PIN de usuário, digite o PIN do setor de compras", tipo: "password", obrigatorio: true }], "Confirmar");
+    if (!f) return;
+    corpo.admin_pin = f.admin_pin;
+  }
+  $("#salvar").disabled = true;
+  try {
+    const r = await api("/casa/eventos", { method: "POST", body: corpo });
+    sessionStorage.removeItem("ct_eventos");
+    toast(E.slug ? "Configuração salva." : "Evento criado.");
+    E = null; history.replaceState(null, "", "eventos.html");
+    await carregar();
+  } catch (x) { erro.textContent = x.message; erro.classList.remove("oculto"); $("#salvar").disabled = false; }
+}
+telaPin(carregar, { titulo: "Diretoria", somente: ["casa"], precisa: (u) => u.casa ? null : "Só a diretoria entra aqui." });
+</script>
+</body>
+</html>

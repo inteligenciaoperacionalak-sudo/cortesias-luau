@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Administrativo · Cortesias do Luau</title>
+<title>Painel · Cortesias Tôa Tôa</title>
 <link rel="stylesheet" href="comum.css">
 </head>
 <body>
@@ -14,28 +14,34 @@
 <script src="xlsx.js"></script>
 <script src="qrcode.js"></script>
 <script>
-montarTopo("Administrativo", "");
+// Painel do evento (quem administra o evento; a diretoria vê a base inteira de todos os eventos)
+montarTopo("Painel", "");
 let D = null, aba = "lista", busca = "", filtroLista = "", filtroBase = "", luauVisto = null, expandido = new Set();
+const T = () => D.evento.tipos;
+const tiposTexto = (porTipo, campo) => Object.values(porTipo).filter((t) => t[campo]).map((t) => t[campo] + " " + t.nome).join(" · ");
 
 async function carregar() { D = await api("/painel"); luauVisto = null; render(); }
 
 function render() {
-  const r = D.resumo;
+  const r = D.resumo, ev = D.evento;
   const alertas = D.pessoas.filter((p) => p.alerta).length;
-  $("#topoSub").textContent = "Luau de sexta " + D.luau_fmt;
+  montarTopo("Painel · " + ev.nome, ev.dia + " " + ev.edicao_fmt + (ev.acontecendo ? " · acontecendo agora" : ""));
+  const temTaxa = T().some((t) => t.taxa > 0);
   $("main").innerHTML = `
+    ${D.bloqueio ? `<div class="aviso erro nao-imprime">${esc(D.bloqueio)}</div>` : ""}
     <div class="cards nao-imprime">
-      <div class="card btn" data-ir="lista" data-filtro=""><div class="n">${r.total}</div><div class="r">na lista de ${D.luau_fmt}</div></div>
-      <div class="card btn destaque" data-ir="lista" data-filtro="presente"><div class="n">${r.presentes}</div><div class="r">entraram · ${r.presentes_premium} Premium · ${r.presentes_camarote || 0} Camarote · ${r.presentes_normal} Taxa de serviço</div></div>
-      <div class="card"><div class="n">${moeda(r.taxa_recebida)}</div><div class="r">recebidos de R$ ${D.taxa} (esperado ${moeda(r.taxa_esperada)})</div></div>
+      <div class="card btn" data-ir="lista" data-filtro=""><div class="n">${r.total}</div><div class="r">na lista de ${esc(D.luau_fmt)}</div></div>
+      <div class="card btn destaque" data-ir="lista" data-filtro="presente"><div class="n">${r.presentes}</div><div class="r">entraram${tiposTexto(r.por_tipo, "presentes") ? " · " + esc(tiposTexto(r.por_tipo, "presentes")) : ""}</div></div>
+      ${temTaxa ? `<div class="card"><div class="n">${moeda(r.taxa_recebida)}</div><div class="r">recebidos (esperado ${moeda(r.taxa_esperada)})</div></div>` : ""}
       <div class="card btn ${r.divergentes ? "alerta" : ""}" data-ir="lista" data-filtro="divergente"><div class="n">${r.divergentes}</div><div class="r">telefone diferente do link</div></div>
-      <div class="card btn ${alertas ? "alerta" : ""}" data-ir="base" data-filtro="alerta"><div class="n">${alertas}</div><div class="r">pessoas com alerta (CPF repetido)</div></div>
-      <div class="card"><div class="n">${D.links.filter((l) => l.luau === D.luau && l.origem === "palco" && l.tipo === "premium").length}<span style="font-size:14px;color:var(--suave)"> / ${D.cota_palco}</span> · ${D.links.filter((l) => l.luau === D.luau && l.origem === "palco" && l.tipo === "normal").length}<span style="font-size:14px;color:var(--suave)"> / ${D.cota_colab}</span></div><div class="r">palco esta semana: sorteio · colaboradores</div></div>
+      <div class="card btn ${alertas ? "alerta" : ""}" data-ir="base" data-filtro="alerta"><div class="n">${alertas}</div><div class="r">pessoas com alerta (repetição)</div></div>
+      ${D.cotas.map((c) => `<div class="card"><div class="n">${c.usados}<span style="font-size:14px;color:var(--suave)"> / ${c.cota}</span></div><div class="r">${esc(c.usuario)} · ${esc(c.aba)}</div></div>`).join("")}
     </div>
     <div class="abas nao-imprime">
-      ${[["lista", "Lista do Luau"], ["base", "Base geral"], ["links", "Links"], ["luaus", "Luaus"], ["registro", "Registro"]].map(([k, n]) => `<button class="${aba === k ? "ativa" : ""}" data-aba="${k}">${n}</button>`).join("")}
+      ${[["lista", "Lista"], ["base", D.casa ? "Base geral" : "Pessoas"], ["links", "Links"], ["luaus", "Datas"], ["registro", "Registro"]].map(([k, n]) => `<button class="${aba === k ? "ativa" : ""}" data-aba="${k}">${n}</button>`).join("")}
       <span style="flex:1"></span>
-      <button data-cota>Ajustes: palco ${D.cota_palco} sorteio · ${D.cota_colab} colab. · taxa até ${esc(D.taxa_ate || "23:30")}</button>
+      ${D.casa ? `<button data-config>Configurar evento</button><button data-eventos>Todos os eventos</button>` : ""}
+      <button data-portaria>Portaria</button>
       <button data-atualizar>Atualizar</button>
       <button data-sair>Sair</button>
     </div>
@@ -44,39 +50,34 @@ function render() {
   $$("[data-aba]").forEach((b) => b.onclick = () => { aba = b.dataset.aba; busca = ""; render(); });
   $("[data-atualizar]").onclick = carregar;
   $("[data-sair]").onclick = sair;
-  $("[data-cota]").onclick = async () => {
-    const f = await modalForm("Ajustes", [
-      { id: "cota", label: "Sorteio (Vip Premium) por semana", tipo: "number", valor: String(D.cota_palco), obrigatorio: true },
-      { id: "colab", label: "Colaboradores (Taxa de serviço) por semana", tipo: "number", valor: String(D.cota_colab), obrigatorio: true },
-      { id: "ate", label: "Taxa de serviço cobrada até (fim do open bar)", tipo: "time", valor: D.taxa_ate || "23:30", obrigatorio: true },
-    ]);
-    if (!f) return;
-    try { await api("/admin/config", { method: "POST", body: { cota_palco: Number(f.cota), cota_colab: Number(f.colab), taxa_ate: f.ate } }); toast("Ajustes salvos."); await carregar(); } catch (e) { toast(e.message, true); }
-  };
+  $("[data-portaria]").onclick = () => location.href = tela("portaria.html", USUARIO);
+  if (D.casa) { $("[data-config]").onclick = () => location.href = "eventos.html?editar=" + encodeURIComponent(EVENTO); $("[data-eventos]").onclick = () => location.href = "eventos.html"; }
   ({ lista: renderLista, base: renderBase, links: renderLinks, luaus: renderLuaus, registro: renderRegistro })[aba]();
 }
+const opcoesTipo = () => T().map((t) => ({ v: t.codigo, n: t.nome + (t.taxa > 0 ? " (R$ " + t.taxa + ")" : " (grátis)") }));
 
-// ------------------------------------------------------------ Lista do Luau
+// ------------------------------------------------------------ Lista
 function linhasLista(lista) {
-  return [["Luau", "Nome", "Documento", "Nº documento", "Nascimento", "Telefone", "Telefone p/ disparo", "Tipo", "Taxa (R$)", "Origem", "Observação", "Telefone diferente do link", "Situação", "Entrou às", "Liberado por", "Taxa recebida", "Cadastro em"],
-    ...lista.map((c) => [fmtData(c.luau), c.nome, c.documento ? c.documento.tipo : "", c.documento ? c.documento.numero : "", fmtData(c.nascimento), fmtTel(c.telefone), "55" + c.telefone, c.tipo_nome, c.taxa, ORIGEM_NOME[c.origem], c.observacao || "", c.telefone_divergente ? "sim" : "", STATUS_NOME[c.status], c.liberado_em ? fmtDataHoraCompleta(c.liberado_em) : "", c.liberado_por ? NOMES_PERFIL[c.liberado_por] || c.liberado_por : "", c.tipo === "normal" ? (c.taxa_recebida ? "sim" : "não") : "", fmtDataHoraCompleta(c.criado_em)])];
+  return [["Data", "Nome", "Documento", "Nº documento", "Nascimento", "Telefone", "Telefone p/ disparo", "Tipo", "Taxa (R$)", "Origem", "Observação", "Telefone diferente do link", "Situação", "Entrou às", "Liberado por", "Taxa recebida", "Cadastro em"],
+    ...lista.map((c) => [fmtData(c.luau), c.nome, c.documento ? c.documento.tipo : "", c.documento ? c.documento.numero : "", fmtData(c.nascimento), fmtTel(c.telefone), "55" + c.telefone, c.tipo_nome, c.taxa, c.origem_nome, c.observacao || "", c.telefone_divergente ? "sim" : "", STATUS_NOME[c.status], c.liberado_em ? fmtDataHoraCompleta(c.liberado_em) : "", c.liberado_por_nome || "", c.taxa > 0 ? (c.taxa_recebida ? "sim" : "não") : "", fmtDataHoraCompleta(c.criado_em)])];
 }
 function renderLista() {
-  const fonte = luauVisto || { luau: D.luau, luau_fmt: D.luau_fmt, lista: D.lista, resumo: D.resumo, status: "aberto" };
+  const fonte = luauVisto || { luau: D.luau, luau_fmt: D.luau_fmt, lista: D.lista, resumo: D.resumo, status: D.luau_status };
   const q = normBusca(busca.trim());
   const itens = fonte.lista.filter((c) => (!q || c.nome_busca.includes(q)) && (filtroLista === "" || (filtroLista === "divergente" ? c.telefone_divergente : c.status === filtroLista)));
   const r = fonte.resumo;
+  const origens = Object.values(r.por_origem).map((o) => esc(o.nome) + " " + o.total).join(", ");
   $("#conteudo").innerHTML = `
     <div class="cartao">
       <div class="linha nao-imprime" style="align-items:center">
-        <h2 style="margin:0">Lista do Luau de ${esc(fonte.luau_fmt)}${luauVisto ? ` <span class="selo">${luauVisto.status === "fechado" ? "fechado" : "aberto"}</span>` : ""}</h2>
-        ${luauVisto ? `<button class="botao leve pequeno fixo" id="voltarAtual">Voltar ao Luau atual</button>` : `
+        <h2 style="margin:0">Lista de ${esc(fonte.luau_fmt)}${luauVisto || fonte.status !== "aberto" ? ` <span class="selo">${fonte.status === "fechado" ? "fechada" : "aberta"}</span>` : ""}</h2>
+        ${luauVisto ? `<button class="botao leve pequeno fixo" id="voltarAtual">Voltar à data atual</button>` : `
         <button class="botao pequeno fixo" id="manual">+ Cadastro manual</button>
-        <button class="botao vermelho pequeno fixo" id="fechar">Fechar este Luau</button>`}
+        ${fonte.status === "aberto" ? `<button class="botao vermelho pequeno fixo" id="fechar">Encerrar esta data</button>` : ""}`}
         <button class="botao leve pequeno fixo" id="exportar">Exportar Excel</button>
         <button class="botao leve pequeno fixo" onclick="window.print()">Imprimir</button>
       </div>
-      <p class="pequeno">${r.total} na lista · ${r.presentes} entraram (${r.presentes_premium} Premium, ${r.presentes_camarote || 0} Camarote, ${r.presentes_normal} Taxa de serviço) · ${r.nao_compareceu} não compareceram · ${moeda(r.taxa_recebida)} recebidos · palco ${r.por_origem.palco}, comercial ${r.por_origem.hugo}, manual ${r.por_origem.admin}</p>
+      <p class="pequeno">${r.total} na lista · ${r.presentes} entraram${tiposTexto(r.por_tipo, "presentes") ? " (" + esc(tiposTexto(r.por_tipo, "presentes")) + ")" : ""} · ${r.nao_compareceu} não compareceram${r.taxa_esperada || r.taxa_recebida ? " · " + moeda(r.taxa_recebida) + " recebidos" : ""}${origens ? " · " + origens : ""}</p>
       <div class="ferramentas nao-imprime">
         <input id="busca" placeholder="Buscar pelo nome…" value="${esc(busca)}">
         <select id="filtroLista"><option value="">Todos</option><option value="aguardando">Aguardando</option><option value="presente">Entraram</option><option value="nao_compareceu">Não compareceram</option><option value="divergente">Telefone diferente do link</option><option value="removido">Removidos</option></select>
@@ -88,29 +89,29 @@ function renderLista() {
           <td class="mono">${esc(c.documento ? c.documento.tipo + " " + fmtDoc(c.documento) : "")}</td>
           <td>${esc(fmtData(c.nascimento))}</td>
           <td>${esc(fmtTel(c.telefone))}</td>
-          <td><span class="selo ${c.tipo}">${esc(c.tipo_nome)}</span></td>
-          <td><span class="selo ${c.origem}">${ORIGEM_NOME[c.origem]}</span></td>
+          <td>${seloTipo(c)}</td>
+          <td>${esc(c.origem_nome)}</td>
           <td>${esc(c.observacao || "")}</td>
-          <td><span class="selo ${c.status}">${STATUS_NOME[c.status]}</span>${c.liberado_em ? `<div class="pequeno">${esc(fmtHora(c.liberado_em))} · ${esc(NOMES_PERFIL[c.liberado_por] || "")}${c.tipo === "normal" ? (c.taxa_recebida ? " · R$ ok" : " · sem R$") : ""}</div>` : ""}${c.desfeito_em ? `<div class="pequeno">desfeito ${esc(fmtDataHora(c.desfeito_em))}</div>` : ""}</td>
+          <td><span class="selo ${c.status}">${STATUS_NOME[c.status]}</span>${c.liberado_em ? `<div class="pequeno">${esc(fmtHora(c.liberado_em))} · ${esc(c.liberado_por_nome || "")}${c.taxa > 0 ? (c.taxa_recebida ? " · R$ ok" : " · sem R$") : ""}</div>` : ""}${c.desfeito_em ? `<div class="pequeno">desfeito ${esc(fmtDataHora(c.desfeito_em))}</div>` : ""}</td>
           <td class="nao-imprime">${!luauVisto && (c.status === "aguardando" || c.status === "presente") ? `<button class="botao leve pequeno" data-remover="${c.id}">Remover</button>` : ""}</td>
         </tr>`).join("") : `<tr><td colspan="9" class="centro pequeno">Nada aqui.</td></tr>`}</tbody>
       </table></div>
     </div>`;
-  $("#busca").addEventListener("input", (ev) => { busca = ev.target.value; renderLista(); });
+  $("#busca").addEventListener("input", (x) => { busca = x.target.value; renderLista(); });
   $("#filtroLista").value = filtroLista;
-  $("#filtroLista").onchange = (ev) => { filtroLista = ev.target.value; renderLista(); };
-  $("#exportar").onclick = () => gerarXlsx("luau-" + fonte.luau + ".xlsx", [{ nome: "Luau " + fmtData(fonte.luau).replace(/\//g, "-"), linhas: linhasLista(itens) }]);
+  $("#filtroLista").onchange = (x) => { filtroLista = x.target.value; renderLista(); };
+  $("#exportar").onclick = () => gerarXlsx(EVENTO + "-" + fonte.luau + ".xlsx", [{ nome: fmtData(fonte.luau).replace(/\//g, "-"), linhas: linhasLista(itens) }]);
   if (luauVisto) $("#voltarAtual").onclick = () => { luauVisto = null; render(); };
   else {
     $("#manual").onclick = cadastroManual;
-    $("#fechar").onclick = async () => {
-      if (!(await confirmar("Fechar o Luau de " + D.luau_fmt + " agora? Quem não entrou vira 'não compareceu', todos ficam inativos e nada mais entra na lista até sábado 3h30."))) return;
-      try { await api("/admin/fechar", { method: "POST", body: {} }); toast("Luau fechado."); await carregar(); } catch (e) { toast(e.message, true); }
+    if ($("#fechar")) $("#fechar").onclick = async () => {
+      if (!(await confirmar("Encerrar a lista de " + D.luau_fmt + " agora? Quem não entrou vira 'não compareceu' e nada mais entra nesta data."))) return;
+      try { await api("/admin/fechar", { method: "POST", body: {} }); toast("Data encerrada."); await carregar(); } catch (x) { toast(x.message, true); }
     };
     $$("[data-remover]").forEach((b) => b.onclick = async () => {
       const f = await modalForm("Remover da lista", [{ id: "motivo", label: "Motivo (fica no registro)", tipo: "textarea", obrigatorio: true }], "Remover");
       if (!f) return;
-      try { await api("/admin/cadastros/" + b.dataset.remover + "/remover", { method: "POST", body: f }); toast("Removido."); await carregar(); } catch (e) { toast(e.message, true); }
+      try { await api("/admin/cadastros/" + b.dataset.remover + "/remover", { method: "POST", body: f }); toast("Removido."); await carregar(); } catch (x) { toast(x.message, true); }
     });
   }
 }
@@ -120,14 +121,14 @@ async function cadastroManual() {
     { id: "nome", label: "Nome completo", obrigatorio: true },
     { id: "telefone", label: "WhatsApp", obrigatorio: true, mascara: "tel", tipo: "tel" },
     { id: "nascimento", label: "Data de nascimento", tipo: "date", obrigatorio: true },
-    { id: "tipo", label: "Tipo", tipo: "select", valor: "premium", opcoes: [{ v: "premium", n: "Vip Premium (grátis)" }, { v: "camarote", n: "Vip Camarote (grátis)" }, { v: "normal", n: "Taxa de serviço (R$ " + D.taxa + ")" }] },
+    { id: "tipo", label: "Tipo", tipo: "select", valor: T()[0].codigo, opcoes: opcoesTipo() },
     { id: "motivo", label: "Motivo", tipo: "textarea", obrigatorio: true, placeholder: "Por que está entrando sem link" },
   ], "Colocar na lista");
   if (!f) return;
-  try { await api("/admin/cadastro", { method: "POST", body: f }); toast("Na lista."); await carregar(); } catch (e) { toast(e.message, true); }
+  try { await api("/admin/cadastro", { method: "POST", body: f }); toast("Na lista."); await carregar(); } catch (x) { toast(x.message, true); }
 }
 
-// ---------------------------------------------------------------- Base geral
+// ------------------------------------------------------------ Pessoas / base geral
 function renderBase() {
   const q = normBusca(busca.trim());
   const itens = D.pessoas.filter((p) => (!q || normBusca(p.nome).includes(q) || (p.cpf || "").includes(q.replace(/\D/g, "")) || (p.rg || "").includes(q) || p.telefone.includes(q.replace(/\D/g, "") || "§"))
@@ -135,36 +136,36 @@ function renderBase() {
   $("#conteudo").innerHTML = `
     <div class="cartao">
       <div class="linha nao-imprime" style="align-items:center">
-        <h2 style="margin:0">Base geral <span class="pequeno">${D.pessoas.length} pessoas</span></h2>
+        <h2 style="margin:0">${D.casa ? "Base geral (todos os eventos)" : "Pessoas deste evento"} <span class="pequeno">${D.pessoas.length} pessoas</span></h2>
         <button class="botao leve pequeno fixo" id="exportar">Exportar Excel</button>
         <button class="botao leve pequeno fixo" onclick="window.print()">Imprimir</button>
       </div>
-      <p class="pequeno">Quem já entrou em algum Luau fica <b>inativo</b> e só volta a ativar por um novo link. O alerta marca CPF/RG com 2 ou mais cortesias da mesma fonte nas últimas 8 semanas.</p>
+      <p class="pequeno"><b>Ativo</b> = está na lista da data atual deste evento. O alerta marca quem recebeu 2 ou mais cortesias da mesma fonte nas últimas 8 datas.</p>
       <div class="ferramentas nao-imprime">
         <input id="busca" placeholder="Nome, CPF, RG ou telefone…" value="${esc(busca)}">
-        <select id="filtroBase"><option value="">Todos</option><option value="ativo">Ativos</option><option value="inativo">Inativos</option><option value="alerta">Com alerta</option></select>
+        <select id="filtroBase"><option value="">Todos</option><option value="ativo">Na lista atual</option><option value="inativo">Fora da lista atual</option><option value="alerta">Com alerta</option></select>
       </div>
       <div class="tabela-rolagem"><table>
-        <thead><tr><th>Nome</th><th>Documento</th><th>Nasc.</th><th>Telefone</th><th>Status</th><th>Cortesias</th><th>Histórico (Luau · fonte · tipo · situação)</th><th class="nao-imprime"></th></tr></thead>
+        <thead><tr><th>Nome</th><th>Documento</th><th>Nasc.</th><th>Telefone</th><th>Status</th><th>Cortesias</th><th>Histórico</th><th class="nao-imprime"></th></tr></thead>
         <tbody>${itens.length ? itens.map((p) => `<tr>
-          <td><b>${esc(p.nome)}</b>${p.alerta ? `<div><span class="selo divergente">${p.alerta === "palco_repetido" ? "palco " + p.palco_8sem + "× em 8 sem." : "comercial " + p.hugo_8sem + "× em 8 sem."}</span></div>` : ""}</td>
+          <td><b>${esc(p.nome)}</b>${p.alerta ? `<div><span class="selo divergente">${esc(p.alerta)}</span></div>` : ""}</td>
           <td class="mono">${p.cpf ? "CPF " + fmtDoc({ tipo: "CPF", numero: p.cpf }) : ""}${p.cpf && p.rg ? "<br>" : ""}${p.rg ? "RG " + esc(p.rg) : ""}</td>
           <td>${esc(fmtData(p.nascimento))}</td>
           <td>${esc(fmtTel(p.telefone))}</td>
           <td><span class="selo ${p.status}">${STATUS_NOME[p.status]}</span></td>
           <td>${p.total} · ${p.presencas} entrou · ${p.faltas} faltou</td>
-          <td>${p.historico.length ? `<ul class="hist">${p.historico.slice(0, expandido.has(p.id) ? 999 : 3).map((h) => `<li>${esc(fmtData(h.luau))} · ${ORIGEM_NOME[h.origem]} · ${TIPO_NOME[h.tipo]} · <span class="selo ${h.status}">${STATUS_NOME[h.status]}</span>${h.telefone_divergente ? ' <span class="selo divergente">tel.</span>' : ""}${h.observacao ? `<div class="pequeno">${esc(h.observacao)}</div>` : ""}</li>`).join("")}</ul>${p.historico.length > 3 ? `<a href="#" class="pequeno" data-exp="${p.id}">${expandido.has(p.id) ? "menos" : "ver todos (" + p.historico.length + ")"}</a>` : ""}` : `<span class="pequeno">—</span>`}</td>
-          <td class="nao-imprime"><div class="acoes"><button class="botao leve pequeno" data-editar="${p.id}">Editar</button><button class="botao leve pequeno" data-status="${p.id}" data-novo="${p.status === "ativo" ? "inativo" : "ativo"}">${p.status === "ativo" ? "Inativar" : "Ativar"}</button></div></td>
+          <td>${p.historico.length ? `<ul class="hist">${p.historico.slice(0, expandido.has(p.id) ? 999 : 3).map((h) => `<li>${D.casa ? esc(h.evento) + " · " : ""}${esc(fmtData(h.luau))} · ${esc(h.origem_nome)} · ${seloTipo(h)} · <span class="selo ${h.status}">${STATUS_NOME[h.status]}</span>${h.telefone_divergente ? ' <span class="selo divergente">tel.</span>' : ""}${h.observacao ? `<div class="pequeno">${esc(h.observacao)}</div>` : ""}</li>`).join("")}</ul>${p.historico.length > 3 ? `<a href="#" class="pequeno" data-exp="${p.id}">${expandido.has(p.id) ? "menos" : "ver todos (" + p.historico.length + ")"}</a>` : ""}` : `<span class="pequeno">—</span>`}</td>
+          <td class="nao-imprime"><button class="botao leve pequeno" data-editar="${p.id}">Editar</button></td>
         </tr>`).join("") : `<tr><td colspan="8" class="centro pequeno">Ninguém.</td></tr>`}</tbody>
       </table></div>
     </div>`;
-  $("#busca").addEventListener("input", (ev) => { busca = ev.target.value; renderBase(); });
+  $("#busca").addEventListener("input", (x) => { busca = x.target.value; renderBase(); });
   $("#filtroBase").value = filtroBase;
-  $("#filtroBase").onchange = (ev) => { filtroBase = ev.target.value; renderBase(); };
-  $$("[data-exp]").forEach((a) => a.onclick = (ev) => { ev.preventDefault(); expandido.has(a.dataset.exp) ? expandido.delete(a.dataset.exp) : expandido.add(a.dataset.exp); renderBase(); });
-  $("#exportar").onclick = () => gerarXlsx("base-geral-cortesias.xlsx", [
-    { nome: "Pessoas", linhas: [["Nome", "CPF", "RG", "Nascimento", "Telefone", "Telefone p/ disparo", "Status", "Cortesias", "Entrou", "Faltou", "Alerta", "Cadastrado em"], ...itens.map((p) => [p.nome, p.cpf || "", p.rg || "", fmtData(p.nascimento), fmtTel(p.telefone), "55" + p.telefone, STATUS_NOME[p.status], p.total, p.presencas, p.faltas, p.alerta ? (p.alerta === "palco_repetido" ? "palco repetido" : "comercial recorrente") : "", fmtDataHoraCompleta(p.criado_em)])] },
-    { nome: "Histórico", linhas: [["Nome", "CPF", "RG", "Luau", "Fonte", "Tipo", "Situação", "Observação", "Telefone diferente do link", "Entrou às", "Liberado por", "Taxa recebida"], ...itens.flatMap((p) => p.historico.map((h) => [p.nome, p.cpf || "", p.rg || "", fmtData(h.luau), ORIGEM_NOME[h.origem], TIPO_NOME[h.tipo], STATUS_NOME[h.status], h.observacao || "", h.telefone_divergente ? "sim" : "", h.liberado_em ? fmtDataHoraCompleta(h.liberado_em) : "", h.liberado_por ? NOMES_PERFIL[h.liberado_por] || h.liberado_por : "", h.tipo === "normal" ? (h.taxa_recebida ? "sim" : "não") : ""]))] },
+  $("#filtroBase").onchange = (x) => { filtroBase = x.target.value; renderBase(); };
+  $$("[data-exp]").forEach((a) => a.onclick = (x) => { x.preventDefault(); expandido.has(a.dataset.exp) ? expandido.delete(a.dataset.exp) : expandido.add(a.dataset.exp); renderBase(); });
+  $("#exportar").onclick = () => gerarXlsx("pessoas-cortesias.xlsx", [
+    { nome: "Pessoas", linhas: [["Nome", "CPF", "RG", "Nascimento", "Telefone", "Telefone p/ disparo", "Status", "Cortesias", "Entrou", "Faltou", "Alerta", "Cadastrado em"], ...itens.map((p) => [p.nome, p.cpf || "", p.rg || "", fmtData(p.nascimento), fmtTel(p.telefone), "55" + p.telefone, STATUS_NOME[p.status], p.total, p.presencas, p.faltas, p.alerta || "", fmtDataHoraCompleta(p.criado_em)])] },
+    { nome: "Histórico", linhas: [["Nome", "CPF", "RG", "Evento", "Data", "Fonte", "Tipo", "Situação", "Observação", "Telefone diferente do link", "Entrou às", "Liberado por", "Taxa recebida"], ...itens.flatMap((p) => p.historico.map((h) => [p.nome, p.cpf || "", p.rg || "", h.evento, fmtData(h.luau), h.origem_nome, h.tipo_nome, STATUS_NOME[h.status], h.observacao || "", h.telefone_divergente ? "sim" : "", h.liberado_em ? fmtDataHoraCompleta(h.liberado_em) : "", h.liberado_por_nome || "", h.taxa > 0 ? (h.taxa_recebida ? "sim" : "não") : ""]))] },
   ]);
   $$("[data-editar]").forEach((b) => b.onclick = async () => {
     const p = D.pessoas.find((x) => x.id === b.dataset.editar);
@@ -174,25 +175,20 @@ function renderBase() {
       { id: "nascimento", label: "Data de nascimento", tipo: "date", valor: p.nascimento, obrigatorio: true },
     ]);
     if (!f) return;
-    try { await api("/admin/pessoas/" + p.id, { method: "POST", body: f }); toast("Salvo."); await carregar(); } catch (e) { toast(e.message, true); }
-  });
-  $$("[data-status]").forEach((b) => b.onclick = async () => {
-    const f = await modalForm((b.dataset.novo === "ativo" ? "Ativar" : "Inativar") + " cadastro", [{ id: "motivo", label: "Motivo (fica no registro)", tipo: "textarea", obrigatorio: true }], "Confirmar");
-    if (!f) return;
-    try { await api("/admin/pessoas/" + b.dataset.status + "/status", { method: "POST", body: { status: b.dataset.novo, motivo: f.motivo } }); toast("Feito."); await carregar(); } catch (e) { toast(e.message, true); }
+    try { await api("/admin/pessoas/" + p.id, { method: "POST", body: f }); toast("Salvo."); await carregar(); } catch (x) { toast(x.message, true); }
   });
 }
 
-// --------------------------------------------------------------------- Links
+// ------------------------------------------------------------ Links
 function renderLinks() {
   const q = busca.replace(/\D/g, "");
   const itens = D.links.filter((l) => !q || (l.telefone || "").includes(q));
   $("#conteudo").innerHTML = `
     <div class="cartao">
       <h2>Gerar link do administrativo</h2>
-      <p class="pequeno">Para o Luau de <b>${esc(D.luau_fmt)}</b>, origem "Administrativo". Vale uma vez e vence sábado às 3h30. Número é opcional (só para abrir a mensagem no WhatsApp).</p>
+      <p class="pequeno">Para <b>${esc(D.evento.dia)} ${esc(D.luau_fmt)}</b>. Vale uma vez e vence no encerramento da data. Número é opcional (só para abrir a mensagem no WhatsApp).</p>
       <div class="linha">
-        <div><label>Tipo</label><select id="advTipo"><option value="premium">Vip Premium (grátis)</option><option value="camarote">Vip Camarote (grátis)</option><option value="normal">Taxa de serviço (R$ ${D.taxa} na portaria)</option></select></div>
+        <div><label>Tipo</label><select id="advTipo">${opcoesTipo().map((o) => `<option value="${esc(o.v)}">${esc(o.n)}</option>`).join("")}</select></div>
         <div><label>WhatsApp (opcional)</label><input id="advTel" type="tel" inputmode="numeric" placeholder="(73) 99999-9999"></div>
         <div><label>Anotação (opcional)</label><input id="advNota" maxlength="80"></div>
       </div>
@@ -202,80 +198,79 @@ function renderLinks() {
     </div>
     <div class="cartao">
       <div class="linha nao-imprime" style="align-items:center"><h2 style="margin:0">Links enviados</h2><button class="botao leve pequeno fixo" id="exportar">Exportar Excel</button></div>
-      <p class="pequeno">Cada link registra quem gerou, a hora e, quando informado, o telefone de destino. Todos vencem sábado 3h30, quando o Luau encerra.</p>
+      <p class="pequeno">Cada link registra quem gerou, a hora e, quando informado, o telefone de destino.</p>
       <div class="ferramentas nao-imprime"><input id="busca" placeholder="Buscar pelo telefone…" value="${esc(busca)}"></div>
       <div class="tabela-rolagem"><table>
-        <thead><tr><th>Luau</th><th>Fonte</th><th>Tipo</th><th>Telefone</th><th>Anotação</th><th>Enviado em</th><th>Gerado por</th><th>Situação</th><th>Cadastro concluído</th></tr></thead>
-        <tbody>${itens.length ? itens.map((l) => `<tr><td>${esc(fmtData(l.luau))}</td><td><span class="selo ${l.origem}">${ORIGEM_NOME[l.origem]}</span></td><td><span class="selo ${l.tipo}">${esc(l.tipo_nome)}</span></td><td>${l.telefone ? esc(fmtTel(l.telefone)) : l.via_qr ? "<span class=\"pequeno\">via QR Code</span>" : "<span class=\"pequeno\">só copiado</span>"}</td><td>${esc(l.nota || "")}</td><td>${esc(fmtDataHoraCompleta(l.criado_em))}</td><td>${esc(NOMES_PERFIL[l.gerado_por] || l.gerado_por)}</td><td><span class="selo ${l.status}">${STATUS_NOME[l.status]}</span></td><td>${esc(l.usado_em ? fmtDataHoraCompleta(l.usado_em) : "")}${l.status === "enviado" && l.luau === D.luau ? ` <button class="botao leve pequeno nao-imprime" data-copiar="${l.token}">Copiar</button> <button class="botao leve pequeno nao-imprime" data-qr="${l.token}">QR</button>` : ""}</td></tr>`).join("") : `<tr><td colspan="9" class="centro pequeno">Nenhum link.</td></tr>`}</tbody>
+        <thead><tr><th>Data</th><th>Fonte</th><th>Tipo</th><th>Telefone</th><th>Anotação</th><th>Enviado em</th><th>Situação</th><th>Cadastro concluído</th></tr></thead>
+        <tbody>${itens.length ? itens.map((l) => `<tr><td>${esc(fmtData(l.luau))}</td><td>${esc(l.origem_nome)}${l.aba_nome ? " · " + esc(l.aba_nome) : ""}</td><td>${seloTipo(l)}</td><td>${l.telefone ? esc(fmtTel(l.telefone)) : l.via_qr ? "<span class=\"pequeno\">via QR Code</span>" : "<span class=\"pequeno\">só copiado</span>"}</td><td>${esc(l.nota || "")}</td><td>${esc(fmtDataHoraCompleta(l.criado_em))}</td><td><span class="selo ${l.status}">${STATUS_NOME[l.status]}</span></td><td>${esc(l.usado_em ? fmtDataHoraCompleta(l.usado_em) : "")}${l.status === "enviado" && l.luau === D.luau ? ` <button class="botao leve pequeno nao-imprime" data-copiar="${l.token}">Copiar</button> <button class="botao leve pequeno nao-imprime" data-qr="${l.token}">QR</button>` : ""}</td></tr>`).join("") : `<tr><td colspan="8" class="centro pequeno">Nenhum link.</td></tr>`}</tbody>
       </table></div>
     </div>`;
   mascaraTel($("#advTel"));
   const gerarAdm = async (whats) => {
     const erro = $("#advErro"); erro.classList.add("oculto");
-    const tel = $("#advTel").value.replace(/\D/g, "");
-    if (whats && !tel) { erro.textContent = "Para abrir no WhatsApp, digite o número. Sem número, use \"Gerar e copiar link\"."; erro.classList.remove("oculto"); return; }
+    if (whats && !$("#advTel").value.replace(/\D/g, "")) { erro.textContent = "Para abrir no WhatsApp, digite o número. Sem número, use \"Gerar e copiar link\"."; erro.classList.remove("oculto"); return; }
     try {
       const r = await api("/admin/enviar", { method: "POST", body: { tipo: $("#advTipo").value, telefone: $("#advTel").value, nota: $("#advNota").value } });
       const token = r.link.token, telDest = r.link.telefone;
       const url = telDest ? urlWhats(telDest, mensagemWhats(r.link)) : null;
-      let aba = null;
-      if (whats && url) aba = window.open(url, "_blank"); else await copiarTexto(linkCadastro(token), "Link copiado.");
+      let janela = null;
+      if (whats && url) janela = window.open(url, "_blank"); else await copiarTexto(linkCadastro(token), "Link copiado.");
       await carregar();
       const box = $("#advBox"); box.classList.remove("oculto");
-      box.innerHTML = `<div class="aviso ok" style="margin-top:10px">Link ${esc(r.link.tipo_nome)} gerado${telDest ? " para " + esc(fmtTel(telDest)) : ""}. Vale uma vez.</div><div class="linha"><button class="botao leve" id="advCopiarNovo">Copiar link</button>${url ? `<a class="botao verde" href="${url}" target="_blank">${aba ? "Abrir de novo no WhatsApp" : "Abrir no WhatsApp"}</a>` : ""}</div>`;
+      box.innerHTML = `<div class="aviso ok" style="margin-top:10px">Link ${esc(r.link.tipo_nome)} gerado${telDest ? " para " + esc(fmtTel(telDest)) : ""}. Vale uma vez.</div><div class="linha"><button class="botao leve" id="advCopiarNovo">Copiar link</button>${url ? `<a class="botao verde" href="${url}" target="_blank">${janela ? "Abrir de novo no WhatsApp" : "Abrir no WhatsApp"}</a>` : ""}</div>`;
       $("#advCopiarNovo").onclick = () => copiarTexto(linkCadastro(token), "Link copiado.");
-    } catch (e) { erro.textContent = e.message; erro.classList.remove("oculto"); }
+    } catch (x) { erro.textContent = x.message; erro.classList.remove("oculto"); }
   };
   $$("[data-copiar]").forEach((b) => b.onclick = () => copiarTexto(linkCadastro(b.dataset.copiar), "Link copiado."));
   $("#advCopiar").onclick = () => gerarAdm(false);
   $("#advWhats").onclick = () => gerarAdm(true);
-  // QR Code: gera um link sem número, do tipo escolhido, e mostra na tela
   const gerarQrAdm = async (tipoQr) => {
     const erro = $("#advErro"); if (erro) erro.classList.add("oculto");
     try {
       const r = await api("/admin/enviar", { method: "POST", body: { tipo: tipoQr, qr: true, nota: $("#advNota") ? $("#advNota").value : "" } });
       await carregar();
       mostrarQr(r.link, { proximo: () => gerarQrAdm(tipoQr), aoFechar: carregar });
-    } catch (e) { if (erro) { erro.textContent = e.message; erro.classList.remove("oculto"); } else toast(e.message, true); }
+    } catch (x) { if (erro) { erro.textContent = x.message; erro.classList.remove("oculto"); } else toast(x.message, true); }
   };
   $("#advQr").onclick = () => gerarQrAdm($("#advTipo").value);
   $$("[data-qr]").forEach((b) => b.onclick = () => mostrarQr(D.links.find((l) => l.token === b.dataset.qr), { aoFechar: carregar }));
-  $("#busca").addEventListener("input", (ev) => { busca = ev.target.value; renderLinks(); });
-  $("#exportar").onclick = () => gerarXlsx("links-cortesias.xlsx", [{ nome: "Links", linhas: [["Luau", "Fonte", "Tipo", "Telefone", "Anotação", "Enviado em", "Gerado por", "Situação", "Vence em", "Cadastro concluído"], ...itens.map((l) => [fmtData(l.luau), ORIGEM_NOME[l.origem], l.tipo_nome, l.telefone ? fmtTel(l.telefone) : "só copiado", l.nota || "", fmtDataHoraCompleta(l.criado_em), NOMES_PERFIL[l.gerado_por] || l.gerado_por, STATUS_NOME[l.status], fmtDataHoraCompleta(l.expira_em), l.usado_em ? fmtDataHoraCompleta(l.usado_em) : ""])] }]);
+  $("#busca").addEventListener("input", (x) => { busca = x.target.value; renderLinks(); });
+  $("#exportar").onclick = () => gerarXlsx("links-" + EVENTO + ".xlsx", [{ nome: "Links", linhas: [["Data", "Fonte", "Aba", "Tipo", "Telefone", "Anotação", "Enviado em", "Situação", "Vence em", "Cadastro concluído"], ...itens.map((l) => [fmtData(l.luau), l.origem_nome, l.aba_nome || "", l.tipo_nome, l.telefone ? fmtTel(l.telefone) : "só copiado", l.nota || "", fmtDataHoraCompleta(l.criado_em), STATUS_NOME[l.status], fmtDataHoraCompleta(l.expira_em), l.usado_em ? fmtDataHoraCompleta(l.usado_em) : ""])] }]);
 }
 
-// --------------------------------------------------------------------- Luaus
+// ------------------------------------------------------------ Datas (fechamento)
 function renderLuaus() {
+  const us = D.evento.usuarios;
   $("#conteudo").innerHTML = `
     <div class="cartao">
-      <div class="linha nao-imprime" style="align-items:center"><h2 style="margin:0">Fechamento por Luau</h2><button class="botao leve pequeno fixo" id="exportar">Exportar Excel</button></div>
-      <p class="pequeno">O lado das cortesias para o fechamento da noite: quantos entraram, quantos de cada tipo e quanto de R$ ${D.taxa} entrou. Cruze com os ingressos vendidos.</p>
+      <div class="linha nao-imprime" style="align-items:center"><h2 style="margin:0">Fechamento por data</h2><button class="botao leve pequeno fixo" id="exportar">Exportar Excel</button></div>
+      <p class="pequeno">O lado das cortesias para o fechamento da noite: quantos entraram, de cada tipo, e quanto entrou de taxa. Cruze com os ingressos vendidos.</p>
       <div class="tabela-rolagem"><table>
-        <thead><tr><th>Luau</th><th>Situação</th><th>Na lista</th><th>Entraram</th><th>Premium</th><th>Camarote</th><th>Taxa de serviço</th><th>R$ recebidos</th><th>Não compareceram</th><th>Palco</th><th>Comercial</th><th>Manual</th><th class="nao-imprime"></th></tr></thead>
-        <tbody>${D.luaus.map((l) => `<tr><td><b>${esc(fmtData(l.data))}</b></td><td><span class="selo ${l.status === "aberto" ? "aguardando" : ""}">${l.status}</span></td><td>${l.total}</td><td><b>${l.presentes}</b></td><td>${l.premium}</td><td>${l.camarote || 0}</td><td>${l.normal}</td><td>${moeda(l.taxa_recebida)}</td><td>${l.nao_compareceu}</td><td>${l.palco}</td><td>${l.hugo}</td><td>${l.admin}</td><td class="nao-imprime"><button class="botao leve pequeno" data-ver="${l.id}">Ver lista</button></td></tr>`).join("")}</tbody>
+        <thead><tr><th>Data</th><th>Situação</th><th>Na lista</th><th>Entraram</th>${T().map((t) => `<th>${esc(t.nome)}</th>`).join("")}<th>R$ recebidos</th><th>Não compareceram</th>${us.map((u) => `<th>${esc(u.nome)}</th>`).join("")}<th class="nao-imprime"></th></tr></thead>
+        <tbody>${D.luaus.map((l) => `<tr><td><b>${esc(fmtData(l.data))}</b></td><td><span class="selo ${l.status === "aberto" ? "aguardando" : ""}">${l.status}</span></td><td>${l.total}</td><td><b>${l.presentes}</b></td>${T().map((t) => `<td>${l.por_tipo[t.codigo] || 0}</td>`).join("")}<td>${moeda(l.taxa_recebida)}</td><td>${l.nao_compareceu}</td>${us.map((u) => `<td>${l.por_origem[u.codigo] || 0}</td>`).join("")}<td class="nao-imprime"><button class="botao leve pequeno" data-ver="${l.id}">Ver lista</button></td></tr>`).join("")}</tbody>
       </table></div>
     </div>`;
-  $("#exportar").onclick = () => gerarXlsx("luaus-fechamento.xlsx", [{ nome: "Luaus", linhas: [["Luau", "Situação", "Na lista", "Entraram", "Premium", "Camarote", "Taxa de serviço", "R$ recebidos", "Não compareceram", "Palco", "Comercial", "Manual"], ...D.luaus.map((l) => [fmtData(l.data), l.status, l.total, l.presentes, l.premium, l.camarote || 0, l.normal, l.taxa_recebida, l.nao_compareceu, l.palco, l.hugo, l.admin])] }]);
+  $("#exportar").onclick = () => gerarXlsx("fechamento-" + EVENTO + ".xlsx", [{ nome: "Datas", linhas: [["Data", "Situação", "Na lista", "Entraram", ...T().map((t) => t.nome), "R$ recebidos", "Não compareceram", ...us.map((u) => u.nome)], ...D.luaus.map((l) => [fmtData(l.data), l.status, l.total, l.presentes, ...T().map((t) => l.por_tipo[t.codigo] || 0), l.taxa_recebida, l.nao_compareceu, ...us.map((u) => l.por_origem[u.codigo] || 0)])] }]);
   $$("[data-ver]").forEach((b) => b.onclick = async () => {
     try { const r = await api("/luaus/" + b.dataset.ver); luauVisto = { luau: r.luau, luau_fmt: fmtData(r.luau), lista: r.lista, resumo: r.resumo, status: r.status }; aba = "lista"; busca = ""; filtroLista = ""; render(); }
-    catch (e) { toast(e.message, true); }
+    catch (x) { toast(x.message, true); }
   });
 }
 
-// ------------------------------------------------------------------ Registro
-const ACAO_NOME = { cadastro: "Cadastro pelo link ou QR", link_palco: "Link do palco (sorteio)", link_palco_colab: "Link do palco (colaborador)",link_hugo: "Link comercial", link_admin: "Link do administrativo", liberar: "Liberação na portaria", qr_lido: "QR lido (aguardando pagamento)", taxa_ate: "Horário do open bar alterado", recuperar_ingresso: "Ingresso recuperado",desfazer: "Liberação desfeita", fechar_luau: "Luau fechado", cadastro_manual: "Cadastro manual", remover_da_lista: "Removido da lista", editar_pessoa: "Pessoa editada", status_pessoa: "Status alterado", cota_palco: "Cota do palco" };
+// ------------------------------------------------------------ Registro
+const ACAO_NOME = { cadastro: "Cadastro pelo link ou QR", link: "Link gerado", link_palco: "Link do palco (sorteio)", link_palco_colab: "Link do palco (colaborador)", link_hugo: "Link comercial", link_admin: "Link do administrativo", liberar: "Liberação na portaria", qr_lido: "QR lido (aguardando pagamento)", taxa_ate: "Horário do open bar alterado", recuperar_ingresso: "Ingresso recuperado", desfazer: "Liberação desfeita", fechar_luau: "Data encerrada", cadastro_manual: "Cadastro manual", remover_da_lista: "Removido da lista", editar_pessoa: "Pessoa editada", status_pessoa: "Status alterado", cota_palco: "Cota do palco", trocar_pin: "PIN criado/trocado", criar_evento: "Evento criado", editar_evento: "Evento configurado", evento_encerrado: "Evento encerrado" };
 function renderRegistro() {
   $("#conteudo").innerHTML = `
     <div class="cartao">
       <h2>Registro de ações</h2>
-      <p class="pequeno">Tudo o que aconteceu, com hora e quem fez. Últimas 300.</p>
+      <p class="pequeno">Tudo o que aconteceu neste evento, com hora e quem fez. Últimas 300.</p>
       <div class="tabela-rolagem"><table>
         <thead><tr><th>Quando</th><th>Quem</th><th>Ação</th><th>Detalhes</th></tr></thead>
-        <tbody>${D.log.map((l) => `<tr><td>${esc(fmtDataHoraCompleta(l.quando))}</td><td>${esc(NOMES_PERFIL[l.perfil] || l.perfil)}</td><td>${esc(ACAO_NOME[l.acao] || l.acao)}</td><td class="pequeno">${esc(Object.entries(l.detalhes || {}).filter(([k]) => !/_id$/.test(k)).map(([k, v]) => k + ": " + (typeof v === "boolean" ? (v ? "sim" : "não") : v)).join(" · "))}</td></tr>`).join("")}</tbody>
+        <tbody>${D.log.map((l) => `<tr><td>${esc(fmtDataHoraCompleta(l.quando))}</td><td>${esc(l.quem_nome || l.perfil)}</td><td>${esc(ACAO_NOME[l.acao] || l.acao)}</td><td class="pequeno">${esc(Object.entries(l.detalhes || {}).filter(([k]) => !/_id$/.test(k)).map(([k, v]) => k + ": " + (typeof v === "boolean" ? (v ? "sim" : "não") : v)).join(" · "))}</td></tr>`).join("")}</tbody>
       </table></div>
     </div>`;
 }
-telaPin("admin", carregar);
+telaPin(carregar, { titulo: "Painel do evento", precisa: (u) => u.admin ? null : "Este usuário não administra este evento." });
 </script>
 </body>
 </html>

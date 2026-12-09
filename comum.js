@@ -1,11 +1,11 @@
-// Cortesias do Luau — comum às páginas: API, PIN, máscaras, utilidades
+// Cortesias Tôa Tôa — comum às páginas: API, evento, PIN, máscaras, utilidades
 const API = "https://wughmiprdbycsmkjsslj.supabase.co/functions/v1/luau/api";
-const NOMES_PERFIL = { palco: "Palco", hugo: "Coordenador Comercial", portaria: "Portaria", admin: "Administrativo" };
-const TIPO_NOME = { premium: "Vip Premium", normal: "Taxa de serviço", camarote: "Vip Camarote" };
-// Vip Premium e Vip Camarote são grátis; só a Taxa de serviço paga na portaria
-const gratis = (tipo) => tipo !== "normal";
 const STATUS_NOME = { aguardando: "Aguardando", presente: "Entrou", nao_compareceu: "Não compareceu", removido: "Removido", enviado: "Enviado", usado: "Usado", expirado: "Vencido", ativo: "Ativo", inativo: "Inativo" };
-const ORIGEM_NOME = { palco: "Palco", hugo: "Coord. Comercial", admin: "Administrativo" };
+// Selo colorido de um tipo de cortesia (a cor vem da configuração do evento)
+const seloTipo = (o) => `<span class="selo cor-${esc(o.cor || "areia")}">${esc(o.tipo_nome || o.nome || "")}</span>`;
+const PARAMS = new URLSearchParams(location.search);
+// Evento da tela: ?e=slug (guardado no aparelho); padrão: Luau
+const EVENTO = (() => { const e = PARAMS.get("e") || localStorage.getItem("ct_evento") || "luau"; localStorage.setItem("ct_evento", e); return e; })();
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
@@ -64,29 +64,76 @@ function mascaraDoc(input) {
 }
 
 // --- API ---
-let PERFIL = null, PIN = null;
+let USUARIO = null, PIN = null;
 async function api(rota, opts = {}) {
-  const headers = { "Content-Type": "application/json", ...(opts.headers || {}) };
-  if (PERFIL && PIN) { headers["x-perfil"] = PERFIL; headers["x-pin"] = PIN; }
+  const headers = { "Content-Type": "application/json", "x-evento": opts.evento || EVENTO, ...(opts.headers || {}) };
+  if (USUARIO && PIN) { headers["x-usuario"] = USUARIO; headers["x-pin"] = PIN; }
   const r = await fetch(API + rota, { method: opts.method || "GET", headers, body: opts.body ? JSON.stringify(opts.body) : undefined });
   let dados = null;
   try { dados = await r.json(); } catch { dados = { erro: "Resposta inválida do servidor." }; }
   if (!r.ok) { const e = new Error(dados.erro || "Erro " + r.status); e.status = r.status; e.dados = dados; throw e; }
   return dados;
 }
+// Lista pública de eventos/usuários (guardada por 1 min para as telas abrirem rápido)
+async function eventosPublicos() {
+  const c = JSON.parse(sessionStorage.getItem("ct_eventos") || "null");
+  if (c && Date.now() - c.em < 60e3) return c.d;
+  const d = await api("/eventos");
+  sessionStorage.setItem("ct_eventos", JSON.stringify({ em: Date.now(), d }));
+  return d;
+}
+// PIN salvo no aparelho por login (um PIN ligado a vários eventos entra em todos). Aceita também o PIN salvo pelo sistema antigo do Luau.
+const chavePin = (login) => "ct_pin_" + login;
+function pinSalvo(ev, codigo, casaLogin) {
+  const login = codigo === "casa" ? casaLogin : (ev && ev.usuarios.find((u) => u.codigo === codigo) || {}).login;
+  if (login && localStorage.getItem(chavePin(login))) return localStorage.getItem(chavePin(login));
+  if ((!ev || ev.slug === "luau") && codigo !== "casa") return localStorage.getItem("lu_pin_" + codigo);
+  if (codigo === "casa") return localStorage.getItem("lu_pin_admin");
+  return null;
+}
+function guardarPin(ev, codigo, casaLogin, pin) {
+  const login = codigo === "casa" ? casaLogin : (ev && ev.usuarios.find((u) => u.codigo === codigo) || {}).login;
+  if (login) localStorage.setItem(chavePin(login), pin);
+  localStorage.setItem("ct_u_" + EVENTO, codigo);
+}
 
-// --- PIN: tela de entrada de cada perfil. O PIN fica salvo no aparelho depois do primeiro acesso. ---
-// usar(perfil, aoEntrar): mostra a tela de PIN até conseguir carregar; o admin também pode entrar em qualquer tela.
-function telaPin(perfil, aoEntrar, opcoes = {}) {
-  // A portaria também aceita o PIN do Coordenador Comercial
-  const nomes = perfil === "admin" ? ["admin"] : perfil === "portaria" ? ["portaria", "hugo", "admin"] : [perfil, "admin"];
-  const guardado = nomes.map((n) => ({ perfil: n, pin: localStorage.getItem("lu_pin_" + n) })).find((x) => x.pin);
-  const el = document.createElement("div");
-  el.className = "pin-tela";
-  el.innerHTML = `
+// --- PIN: tela de entrada. telaPin(aoEntrar, { titulo, precisa }) ---
+// Tenta o usuário da URL (?u=), o último usado neste aparelho e a diretoria. Sem PIN salvo, pede o PIN e descobre de quem é.
+// precisa(eu) → texto de erro se este usuário não pode usar a tela (ex.: portaria sem permissão).
+async function telaPin(aoEntrar, opcoes = {}) {
+  const main = $("main");
+  let pub = null;
+  try { pub = await eventosPublicos(); } catch (e) { main.innerHTML = `<div class="cartao"><div class="aviso erro">${esc(e.message)}</div></div>`; return; }
+  const ev = pub.eventos.find((x) => x.slug === EVENTO);
+  const pedido = PARAMS.get("u");
+  const todos = ev ? ev.usuarios.map((u) => u.codigo) : [];
+  const ordem = opcoes.somente || [...new Set([pedido, localStorage.getItem("ct_u_" + EVENTO), ...todos, "casa"].filter((c) => c && (c === "casa" || todos.includes(c))))];
+  const nomeU = (c) => c === "casa" ? "Diretoria" : (ev && ev.usuarios.find((u) => u.codigo === c) || {}).nome || c;
+  const tentar = async (candidatos, pin) => {
+    for (const c of candidatos) {
+      const p = pin || pinSalvo(ev, c, pub.casa_login);
+      if (!p) continue;
+      USUARIO = c; PIN = p;
+      try {
+        const eu = await api("/eu");
+        const falta = opcoes.precisa ? opcoes.precisa(eu.usuario) : null;
+        if (falta) { if (pin) { USUARIO = null; PIN = null; mostrarErro(falta); return true; } continue; }
+        guardarPin(ev, c, pub.casa_login, p);
+        window.EU = eu;
+        await aoEntrar(eu);
+        return true;
+      } catch (e) { if (e.status !== 401) { mostrarErro(e.message); return true; } }
+    }
+    USUARIO = null; PIN = null;
+    return false;
+  };
+  const mostrarErro = (m) => { const el = $("#pinErro"); if (el) { el.textContent = m; el.classList.remove("oculto"); } else toast(m, true); };
+  // Primeiro, PIN salvo no aparelho (entra direto, sem tela)
+  if (await tentar(ordem)) return;
+  main.innerHTML = `
     <div class="cartao">
-      <h2>${esc(opcoes.titulo || NOMES_PERFIL[perfil])}</h2>
-      <p class="pequeno">${esc(opcoes.texto || "Digite o PIN do " + NOMES_PERFIL[perfil] + (perfil === "portaria" ? " (o PIN do Coordenador Comercial e o administrativo também entram)." : perfil !== "admin" ? " (o PIN administrativo também entra)." : "."))}</p>
+      <h2>${esc(opcoes.titulo || "Entrar")}</h2>
+      <p class="pequeno">${esc(ev ? ev.nome : "Evento não encontrado ou inativo")}${pedido ? " · " + esc(nomeU(pedido)) : ""}. Digite o seu PIN.</p>
       <label>PIN</label>
       <input id="pinCampo" type="password" inputmode="numeric" autocomplete="off" placeholder="••••">
       <div id="pinErro" class="aviso erro oculto"></div>
@@ -95,9 +142,9 @@ function telaPin(perfil, aoEntrar, opcoes = {}) {
     </div>
     <div class="cartao oculto" id="pinCriarBox">
       <h3>Criar ou trocar o PIN</h3>
-      <p class="pequeno">Precisa do PIN do setor de compras (o mesmo das cotações).</p>
-      <label>Perfil</label>
-      <select id="pcPerfil">${Object.keys(NOMES_PERFIL).map((k) => `<option value="${k}" ${k === perfil ? "selected" : ""}>${NOMES_PERFIL[k]}</option>`).join("")}</select>
+      <p class="pequeno">Precisa do PIN do setor de compras (o mesmo das cotações). Se o usuário estiver ligado a outros eventos, o PIN novo vale para todos.</p>
+      <label>Usuário</label>
+      <select id="pcPerfil">${ordem.map((k) => `<option value="${esc(k)}" ${k === pedido ? "selected" : ""}>${esc(nomeU(k))}</option>`).join("")}</select>
       <label>PIN do setor de compras</label>
       <input id="pcAdmin" type="password" inputmode="numeric" autocomplete="off">
       <label>Novo PIN (4 a 8 números)</label>
@@ -105,64 +152,38 @@ function telaPin(perfil, aoEntrar, opcoes = {}) {
       <div id="pcErro" class="aviso erro oculto"></div>
       <button class="botao largo amarelo" id="pcSalvar" style="margin-top:12px">Salvar PIN</button>
     </div>`;
-  const main = $("main");
-  main.innerHTML = "";
-  main.appendChild(el);
-  const campo = $("#pinCampo"), erroEl = $("#pinErro");
-  const tentar = async (candidatos) => {
-    for (const c of candidatos) {
-      PERFIL = c.perfil; PIN = c.pin;
-      try {
-        await aoEntrar();
-        localStorage.setItem("lu_pin_" + c.perfil, c.pin);
-        return true;
-      } catch (e) {
-        if (e.status !== 401 && e.status !== 403) { erroEl.textContent = e.message; erroEl.classList.remove("oculto"); return false; }
-      }
-    }
-    PERFIL = null; PIN = null;
-    return false;
-  };
+  const campo = $("#pinCampo");
+  campo.focus();
   $("#pinEntrar").onclick = async () => {
     const pin = campo.value.trim();
     if (!pin) return;
-    erroEl.classList.add("oculto");
-    $("#pinEntrar").disabled = true;
-    const ok = await tentar(nomes.map((n) => ({ perfil: n, pin })));
-    $("#pinEntrar").disabled = false;
-    if (!ok && erroEl.classList.contains("oculto")) { erroEl.textContent = "PIN inválido."; erroEl.classList.remove("oculto"); }
+    $("#pinErro").classList.add("oculto");
+    $("#pinEntrar").disabled = true; $("#pinEntrar").textContent = "Conferindo…";
+    const ok = await tentar(opcoes.somente || (pedido ? [pedido, "casa"] : ordem), pin);
+    if ($("#pinEntrar")) { $("#pinEntrar").disabled = false; $("#pinEntrar").textContent = "Entrar"; }
+    if (!ok) mostrarErro("PIN inválido.");
   };
   campo.addEventListener("keydown", (e) => { if (e.key === "Enter") $("#pinEntrar").click(); });
   $("#pinCriar").onclick = (e) => { e.preventDefault(); $("#pinCriarBox").classList.toggle("oculto"); };
   $("#pcSalvar").onclick = async () => {
     const erro = $("#pcErro"); erro.classList.add("oculto");
     try {
-      await api("/pin", { method: "POST", body: { perfil: $("#pcPerfil").value, admin_pin: $("#pcAdmin").value, pin: $("#pcNovo").value } });
+      await api("/pin", { method: "POST", body: { usuario: $("#pcPerfil").value, admin_pin: $("#pcAdmin").value, pin: $("#pcNovo").value } });
+      sessionStorage.removeItem("ct_eventos");
       toast("PIN salvo. Agora é só entrar.");
       $("#pinCriarBox").classList.add("oculto");
       campo.value = $("#pcNovo").value; $("#pcNovo").value = ""; $("#pcAdmin").value = "";
     } catch (e) { erro.textContent = e.message; erro.classList.remove("oculto"); }
   };
-  if (guardado) tentar([guardado]).then((ok) => { if (!ok) campo.focus(); });
-  else campo.focus();
 }
-function sair() { for (const k of Object.keys(NOMES_PERFIL)) localStorage.removeItem("lu_pin_" + k); location.reload(); }
+// Sair: esquece os PINs deste aparelho
+function sair() { Object.keys(localStorage).filter((k) => /^(ct_pin_|lu_pin_|ct_u_)/.test(k)).forEach((k) => localStorage.removeItem(k)); location.href = "index.html"; }
+// Endereço de outra tela do mesmo evento
+const tela = (arquivo, u) => arquivo + "?e=" + encodeURIComponent(EVENTO) + (u ? "&u=" + encodeURIComponent(u) : "");
 
-// Mensagem do WhatsApp com o link do cadastro (a página monta o link a partir do próprio endereço)
+// Mensagem do WhatsApp: o servidor manda o texto pronto com "{link}"; a página troca pelo endereço do cadastro
 function linkCadastro(token) { return new URL("cadastro.html?c=" + token, location.href).toString(); }
-function mensagemWhats(link) {
-  const url = linkCadastro(link.token);
-  const data = fmtData(link.luau);
-  const premium = link.tipo === "premium";
-  const beneficio = gratis(link.tipo)
-    ? "entrada 100% gratuita"
-    : "entrada pagando só R$ " + link.taxa + " de *taxa de serviço* (na portaria)";
-  // Palco: Vip Premium = sorteio; Taxa de serviço = colaborador do palco
-  const origem = link.origem === "palco"
-    ? (premium ? "Você foi sorteado(a) no palco e ganhou uma cortesia *Vip Premium*" : "Você ganhou uma cortesia de colaborador do palco")
-    : (link.tipo === "camarote" ? "Você ganhou uma cortesia *Vip Camarote*" : premium ? "Você ganhou uma cortesia *Vip Premium*" : "Você ganhou uma cortesia");
-  return `${origem} para o Luau Tôa Tôa de sexta-feira, ${data} — ${beneficio}.\n\nFaça seu cadastro neste link (vale uma vez só):\n${url}\n\nDepois do cadastro, o seu ingresso com QR Code aparece na tela (dá para salvar na galeria ou em PDF) e fica neste mesmo link. Na portaria, apresente o QR e o documento que você usar no cadastro.`;
-}
+function mensagemWhats(link) { return String(link.mensagem || "").replace("{link}", linkCadastro(link.token)); }
 async function copiarTexto(texto, aviso = "Copiado.") {
   try { await navigator.clipboard.writeText(texto); toast(aviso); return true; }
   catch {
@@ -188,7 +209,7 @@ function mostrarQr(link, opcoes = {}) {
   const fundo = document.createElement("div");
   fundo.className = "modal-fundo qr-fundo";
   fundo.innerHTML = `<div class="modal qr-modal">
-    <h3>${esc(opcoes.titulo || "Cortesia " + (link.tipo_nome || TIPO_NOME[link.tipo]))}</h3>
+    <h3>${esc(opcoes.titulo || "Cortesia " + (link.aba_nome || link.tipo_nome))}</h3>
     <p class="pequeno">Peça para a pessoa apontar a câmera do celular. O QR vale para <b>um cadastro só</b>.</p>
     <div class="qr-caixa" id="qrCaixa">${svg}</div>
     <div class="qr-situacao" id="qrSituacao">Aguardando o cadastro…</div>
@@ -255,29 +276,31 @@ function confirmar(texto) { return modalForm(texto, [], "Confirmar").then((r) =>
 function montarTopo(titulo, sub) {
   const t = $(".topo");
   if (!t) return;
-  t.innerHTML = `<div class="marca">Tôa Tôa<small>Cortesias do Luau</small></div><div class="sub"><div><b>${esc(titulo)}</b></div><div id="topoSub">${esc(sub || "")}</div></div>`;
+  t.innerHTML = `<div class="marca">Tôa Tôa<small>Cortesias Tôa Tôa</small></div><div class="sub"><div><b>${esc(titulo)}</b></div><div id="topoSub">${esc(sub || "")}</div></div>`;
 }
 
 // ================================================================ ingresso ===
-// O QR do ingresso leva só "LUAU-TOA:<código>" (não é link): só a tela da portaria, com PIN, transforma isso em liberação.
-const PREFIXO_QR = "LUAU-TOA:";
+// O QR do ingresso leva só "<prefixo do evento>:<código>" (não é link; Luau: LUAU-TOA): só a portaria, com PIN, libera.
 function linkIngresso() { return new URL("ingresso.html", location.href).toString(); }
-function qrDoIngresso(g) { const q = qrcode(0, "M"); q.addData(PREFIXO_QR + g.codigo); q.make(); return q; }
+function qrDoIngresso(g) { const q = qrcode(0, "M"); q.addData(g.qr || "LUAU-TOA:" + g.codigo); q.make(); return q; }
 const COR = { marinho: "#1f2b6e", areia: "#f4e5bd", areiaClara: "#fbf5e3", amarelo: "#f1c24f", laranja: "#e8872b", texto: "#1a1f3a", suave: "#5b618a" };
-function textoBeneficio(g) { return g.tipo === "camarote" ? "Entrada 100% gratuita · acesso ao camarote" : gratis(g.tipo) ? "Entrada 100% gratuita" : "Pague R$ " + g.taxa + " de taxa de serviço na portaria"; }
-const nomeArquivoIngresso = (g, ext) => "ingresso-luau-" + g.luau.slice(8, 10) + "-" + g.luau.slice(5, 7) + "-" + g.nome.split(" ")[0].normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase() + "." + ext;
+const textoBeneficio = (g) => g.beneficio || (g.taxa > 0 ? "Pague R$ " + g.taxa + " na portaria" : "Entrada 100% gratuita");
+const COR_TIPO = { amarelo: [COR.amarelo, COR.marinho], marinho: [COR.marinho, COR.amarelo], laranja: [COR.laranja, "#fff"], verde: ["#2f7d4f", "#fff"], vermelho: ["#c6322c", "#fff"], areia: [COR.areia, COR.marinho] };
+const corTipo = (g) => COR_TIPO[g.cor] || COR_TIPO.areia;
+const AVISO_VALE = "Vale só para você e só nesta data.";
+const nomeArquivoIngresso = (g, ext) => "ingresso-" + (g.slug || "toa") + "-" + g.luau.slice(8, 10) + "-" + g.luau.slice(5, 7) + "-" + g.nome.split(" ")[0].normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase() + "." + ext;
 
 // HTML do ingresso na tela + botões. Depois de inserir na página, chame ligarIngresso(g).
 const ehIphone = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 function cartaoIngresso(g) {
   return `<div class="ingresso">
-      <div class="ing-topo">Luau Tôa Tôa · sexta ${esc(g.luau_fmt)}</div>
+      <div class="ing-topo">${esc(g.evento || "Tôa Tôa")} · ${esc(g.dia || "")} ${esc(g.luau_fmt)}</div>
       <div class="ing-qr">${qrDoIngresso(g).createSvgTag({ cellSize: 8, margin: 2, scalable: true })}</div>
       <div class="ing-nome">${esc(g.nome)}</div>
-      <div><span class="selo ${g.tipo}">${esc(g.tipo_nome)}</span></div>
+      <div>${seloTipo(g)}</div>
       <div class="ing-info"><b>${esc(textoBeneficio(g))}</b></div>
-      <div class="ing-info pequeno">Mostre este QR e o seu ${esc(g.documento.tipo)} na portaria. Vale só para você e só para este Luau.</div>
-      ${g.status === "presente" ? `<div class="aviso ok" style="margin:0 14px 14px">Este ingresso já foi usado: você entrou neste Luau.</div>` : ""}
+      <div class="ing-info pequeno">Mostre este QR e o seu ${esc(g.documento.tipo)} na portaria. ${AVISO_VALE}</div>
+      ${g.status === "presente" ? `<div class="aviso ok" style="margin:0 14px 14px">Este ingresso já foi usado: você já entrou.</div>` : ""}
     </div>
     <div class="linha ing-botoes">
       <button class="botao amarelo" id="ingGaleria">Salvar na galeria</button>
@@ -291,7 +314,7 @@ function cartaoIngresso(g) {
 function ligarIngresso(g, telefone) {
   $("#ingGaleria").onclick = () => salvarImagemIngresso(g);
   $("#ingPdf").onclick = () => baixarArquivo(pdfIngresso(g), nomeArquivoIngresso(g, "pdf"));
-  const texto = "Meu ingresso do Luau Tôa Tôa de sexta " + g.luau_fmt + " (" + g.tipo_nome + "). Para abrir de novo, use o documento e a data de nascimento em:\n" + linkIngresso();
+  const texto = "Meu ingresso do " + (g.evento || "Tôa Tôa") + " de " + (g.dia || "") + " " + g.luau_fmt + " (" + g.tipo_nome + "). Para abrir de novo, use o documento e a data de nascimento em:\n" + linkIngresso();
   $("#ingWhats").onclick = async () => {
     let tel = String(telefone || "").replace(/\D/g, "");
     if (tel.length < 10) {
@@ -328,8 +351,8 @@ function imagemIngresso(g) {
   x.fillStyle = COR.areiaClara; x.fillRect(0, 0, W, H);
   x.fillStyle = COR.marinho; x.fillRect(0, 0, W, 190);
   const faixa = ["#c6322c", COR.laranja, COR.amarelo, COR.areia]; faixa.forEach((c, i) => { x.fillStyle = c; x.fillRect(i * W / 4, 190, W / 4, 16); });
-  x.textAlign = "center"; x.fillStyle = COR.amarelo; x.font = "900 62px " + fonte; x.fillText("Luau Tôa Tôa", W / 2, 95);
-  x.fillStyle = COR.areia; x.font = "600 40px " + fonte; x.fillText("sexta-feira, " + g.luau_fmt, W / 2, 155);
+  x.textAlign = "center"; x.fillStyle = COR.amarelo; x.font = "900 62px " + fonte; x.fillText(g.evento || "Tôa Tôa", W / 2, 95);
+  x.fillStyle = COR.areia; x.font = "600 40px " + fonte; x.fillText((g.dia_longo || "") + ", " + g.luau_fmt, W / 2, 155);
   // QR
   const q = qrDoIngresso(g), n = q.getModuleCount(), lado = 760, cel = Math.floor(lado / (n + 4)), tam = cel * (n + 4), x0 = (W - tam) / 2, y0 = 250;
   x.fillStyle = "#fff"; x.fillRect(x0, y0, tam, tam);
@@ -340,14 +363,14 @@ function imagemIngresso(g) {
   for (const l of quebrarLinhas(g.nome, W - 120, (t) => x.measureText(t).width)) { x.fillText(l, W / 2, y); y += 68; }
   y += 10;
   x.font = "800 44px " + fonte; const tipoL = x.measureText(g.tipo_nome).width + 60;
-  x.fillStyle = g.tipo === "premium" ? COR.amarelo : g.tipo === "camarote" ? COR.marinho : COR.laranja; x.fillRect((W - tipoL) / 2, y - 46, tipoL, 64);
-  x.fillStyle = g.tipo === "premium" ? COR.marinho : g.tipo === "camarote" ? COR.amarelo : "#fff"; x.fillText(g.tipo_nome, W / 2, y + 2);
+  x.fillStyle = corTipo(g)[0]; x.fillRect((W - tipoL) / 2, y - 46, tipoL, 64);
+  x.fillStyle = corTipo(g)[1]; x.fillText(g.tipo_nome, W / 2, y + 2);
   y += 86;
   x.fillStyle = COR.texto; x.font = "700 40px " + fonte;
   for (const l of quebrarLinhas(textoBeneficio(g), W - 120, (t) => x.measureText(t).width)) { x.fillText(l, W / 2, y); y += 52; }
   y += 14;
   x.fillStyle = COR.suave; x.font = "500 32px " + fonte;
-  for (const l of quebrarLinhas("Mostre este QR e o seu " + g.documento.tipo + " na portaria. Vale só para você e só para este Luau.", W - 140, (t) => x.measureText(t).width)) { x.fillText(l, W / 2, y); y += 44; }
+  for (const l of quebrarLinhas("Mostre este QR e o seu " + g.documento.tipo + " na portaria. " + AVISO_VALE, W - 140, (t) => x.measureText(t).width)) { x.fillText(l, W / 2, y); y += 44; }
   return cv;
 }
 // iPhone: abre o compartilhar com a imagem (tem "Salvar imagem", que vai para Fotos). Android/computador: baixa o PNG (vai para a galeria/Downloads).
@@ -357,7 +380,7 @@ function salvarImagemIngresso(g) {
     const arquivo = new File([blob], nome, { type: "image/png" });
     const ios = ehIphone();
     if (ios && navigator.canShare && navigator.canShare({ files: [arquivo] })) {
-      try { await navigator.share({ files: [arquivo], title: "Ingresso Luau Tôa Tôa" }); return; } catch (e) { if (e && e.name === "AbortError") return; }
+      try { await navigator.share({ files: [arquivo], title: "Ingresso " + (g.evento || "Tôa Tôa") }); return; } catch (e) { if (e && e.name === "AbortError") return; }
     }
     baixarArquivo(blob, nome);
   }, "image/png");
@@ -376,17 +399,17 @@ function pdfIngresso(g) {
   ops.push(rgb(COR.areiaClara) + " rg 0 0 " + W + " " + H + " re f");
   ops.push(rgb(COR.marinho) + " rg 0 " + (H - 62) + " " + W + " 62 re f");
   ["#c6322c", COR.laranja, COR.amarelo, COR.areia].forEach((c, i) => ops.push(rgb(c) + " rg " + (i * W / 4) + " " + (H - 67) + " " + (W / 4) + " 5 re f"));
-  texto("Luau Tôa Tôa", 20, H - 30, true, COR.amarelo);
-  texto("sexta-feira, " + g.luau_fmt, 12, H - 50, false, COR.areia);
+  texto(g.evento || "Tôa Tôa", 20, H - 30, true, COR.amarelo);
+  texto((g.dia_longo || "") + ", " + g.luau_fmt, 12, H - 50, false, COR.areia);
   const q = qrDoIngresso(g), n = q.getModuleCount(), tam = 210, cel = tam / (n + 4), x0 = (W - tam) / 2, yTopo = H - 82;
   ops.push("1 1 1 rg " + x0.toFixed(2) + " " + (yTopo - tam).toFixed(2) + " " + tam + " " + tam + " re f 0 0 0 rg");
   for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (q.isDark(r, c)) ops.push((x0 + (c + 2) * cel).toFixed(2) + " " + (yTopo - (r + 3) * cel).toFixed(2) + " " + cel.toFixed(2) + " " + cel.toFixed(2) + " re");
   ops.push("f");
   let y = yTopo - tam - 26;
   y = linhas(g.nome, 17, y, true, COR.marinho, 20) - 4;
-  texto(g.tipo_nome, 13, y, true, gratis(g.tipo) ? COR.marinho : COR.laranja); y -= 22;
+  texto(g.tipo_nome, 13, y, true, g.taxa > 0 ? COR.laranja : COR.marinho); y -= 22;
   y = linhas(textoBeneficio(g), 11, y, true, COR.texto, 14) - 6;
-  linhas("Mostre este QR e o seu " + g.documento.tipo + " na portaria. Vale só para você e só para este Luau.", 9, y, false, COR.suave, 12);
+  linhas("Mostre este QR e o seu " + g.documento.tipo + " na portaria. " + AVISO_VALE, 9, y, false, COR.suave, 12);
   const conteudo = ops.join("\n");
   const objs = [
     "<< /Type /Catalog /Pages 2 0 R >>",

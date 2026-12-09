@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Portaria · Cortesias do Luau</title>
+<title>Portaria · Cortesias Tôa Tôa</title>
 <link rel="stylesheet" href="comum.css">
 <style>
 .so-imprime{display:none}
@@ -36,30 +36,36 @@ async function carregar() {
   render();
   // Na hora em que o open bar acaba, a lista troca sozinha os botões da Taxa de serviço para "liberar sem taxa"
   clearTimeout(window._viraTaxa);
-  const falta = Date.parse(estado.fim_taxa) - Date.now();
+  const falta = Date.parse(estado.evento.fim_taxa) - Date.now();
   if (falta > 0 && falta < 864e5) window._viraTaxa = setTimeout(() => { if ($("#lista")) render(); }, falta + 1000);
 }
-// Taxa de serviço só é cobrada até o fim do open bar (padrão 23:30)
-const cobraTaxa = () => !estado || !estado.fim_taxa || Date.now() < Date.parse(estado.fim_taxa);
+// Tipos marcados "só até o fim do open bar" deixam de cobrar depois desse horário (informação interna da portaria)
+const fimTaxa = () => estado && estado.evento.fim_taxa ? Date.parse(estado.evento.fim_taxa) : null;
+const cobraTaxa = (c) => c.taxa > 0 && (!c.so_open_bar || !fimTaxa() || Date.now() < fimTaxa());
+const temSoOpenBar = () => estado.evento.tipos.some((t) => t.taxa > 0 && t.so_open_bar);
+const passouOpenBar = () => fimTaxa() && Date.now() >= fimTaxa();
 function render() {
   const e = estado, r = e.resumo;
-  $("#topoSub").textContent = "Luau de sexta " + e.luau_fmt;
+  $("#topoSub").textContent = e.evento.nome + " · " + e.evento.dia + " " + e.evento.edicao_fmt;
+  const porTipo = Object.values(r.por_tipo).filter((t) => t.presentes).map((t) => t.presentes + " " + t.nome).join(" · ");
+  const cobrados = e.evento.tipos.filter((t) => t.taxa > 0);
   const main = $("main");
   main.innerHTML = `
     <button class="botao amarelo ler-qr" id="lerQr">Ler QR Code do ingresso</button>
     <div class="cards">
       <div class="card btn ${filtro === "" ? "ativo" : ""}" data-f=""><div class="n">${r.total}</div><div class="r">na lista</div></div>
       <div class="card btn ${filtro === "aguardando" ? "ativo" : ""}" data-f="aguardando"><div class="n">${r.aguardando}</div><div class="r">ainda não entraram</div></div>
-      <div class="card btn destaque ${filtro === "presente" ? "ativo" : ""}" data-f="presente"><div class="n">${r.presentes}</div><div class="r">entraram · ${r.presentes_premium} Premium · ${r.presentes_camarote || 0} Camarote · ${r.presentes_normal} Taxa de serviço</div></div>
-      <div class="card"><div class="n">${moeda(r.taxa_recebida)}</div><div class="r">R$ ${e.taxa} recebidos (${r.presentes_normal} × ${e.taxa})</div></div>
+      <div class="card btn destaque ${filtro === "presente" ? "ativo" : ""}" data-f="presente"><div class="n">${r.presentes}</div><div class="r">entraram${porTipo ? " · " + esc(porTipo) : ""}</div></div>
+      ${cobrados.length ? `<div class="card"><div class="n">${moeda(r.taxa_recebida)}</div><div class="r">recebidos (${r.pagaram} pagaram)</div></div>` : ""}
     </div>
     <div class="cartao">
       <div class="ferramentas"><input id="busca" placeholder="Buscar pelo nome…" value="${esc(busca)}" autocomplete="off"><button class="botao leve pequeno" id="atualizar">Atualizar</button><button class="botao leve pequeno" id="imprimir">Imprimir lista</button><button class="botao leve pequeno" id="exportar">Exportar Excel</button></div>
-      <p class="pequeno">Peça o documento, confira <b>nome, data de nascimento e número</b> e só então libere. ${cobraTaxa() ? `Taxa de serviço: receba os R$ ${e.taxa} antes de liberar (open bar até ${esc(e.taxa_ate)}; <b>depois das ${esc(e.taxa_ate)} entra sem pagar</b>).` : `<b>Já passou das ${esc(e.taxa_ate)}: Taxa de serviço entra sem pagar.</b>`} Não existe liberar sem clicar.</p>
+      <p class="pequeno">Peça o documento, confira <b>nome, data de nascimento e número</b> e só então libere. ${cobrados.length ? cobrados.map((t) => esc(t.nome) + ": receba R$ " + t.taxa + " antes de liberar").join("; ") + "." : ""} ${temSoOpenBar() ? (passouOpenBar() ? `<b>Já passou das ${esc(e.evento.taxa_ate)} (fim do open bar): quem é de taxa entra sem pagar.</b>` : `Open bar até ${esc(e.evento.taxa_ate)}; <b>depois disso, quem é de taxa entra sem pagar</b>.`) : ""} Não existe liberar sem clicar.</p>
       <ul class="lista" id="lista"></ul>
       <div class="so-imprime" id="impressao"></div>
     </div>
-    <p class="centro pequeno nao-imprime"><a href="index.html">voltar</a> · <a href="#" id="sair">sair deste aparelho</a></p>`;
+    ${e.bloqueio ? `<div class="aviso erro">${esc(e.bloqueio)}</div>` : ""}
+    <p class="centro pequeno nao-imprime"><a href="${window.EU && window.EU.usuario.abas ? tela("distribuir.html", USUARIO) : "index.html"}">voltar</a> · <a href="#" id="sair">sair deste aparelho</a></p>`;
   $$("[data-f]").forEach((c) => c.onclick = () => { filtro = c.dataset.f; render(); });
   $("#busca").addEventListener("input", (ev) => { busca = ev.target.value; renderLista(); });
   $("#busca").focus();
@@ -74,19 +80,19 @@ function renderLista() {
   const q = normBusca(busca.trim());
   const itens = estado.lista.filter((c) => (!filtro || c.status === filtro) && (!q || c.nome_busca.includes(q)));
   const ul = $("#lista");
-  if (!itens.length) { ul.innerHTML = `<li><div class="info"><div class="det">${q ? "<b>Não consta</b> na lista deste Luau." : "Ninguém nesta lista."}</div></div></li>`; return; }
+  if (!itens.length) { ul.innerHTML = `<li><div class="info"><div class="det">${q ? "<b>Não consta</b> na lista desta data." : "Ninguém nesta lista."}</div></div></li>`; return; }
   ul.innerHTML = itens.map((c) => `
     <li class="${c.status}">
       <div class="info">
-        <div class="nome">${esc(c.nome)} <span class="selo ${c.tipo}">${esc(c.tipo_nome)}</span></div>
+        <div class="nome">${esc(c.nome)} ${seloTipo(c)}</div>
         <div class="det">Nasc. <b>${esc(fmtData(c.nascimento))}</b> (${idade(c.nascimento)} anos) · ${esc(c.documento ? c.documento.tipo : "")} <b class="mono">${esc(fmtDoc(c.documento))}</b></div>
-        ${c.status === "presente" ? `<div class="det">Entrou às <b>${esc(fmtHora(c.liberado_em))}</b> (${esc(NOMES_PERFIL[c.liberado_por] || c.liberado_por)})${c.tipo === "normal" ? " · R$ " + c.taxa + (c.taxa_recebida ? " recebidos" : " NÃO recebidos") : ""}</div>` : ""}
+        ${c.status === "presente" ? `<div class="det">Entrou às <b>${esc(fmtHora(c.liberado_em))}</b> (${esc(c.liberado_por_nome || c.liberado_por)})${c.taxa > 0 ? " · R$ " + c.taxa + (c.taxa_recebida ? " recebidos" : " NÃO recebidos") : ""}</div>` : ""}
         ${c.status === "nao_compareceu" ? `<div class="det">Não compareceu.</div>` : ""}
       </div>
       <div class="acoes">
-        ${c.status === "aguardando" ? (c.tipo === "normal" && cobraTaxa()
+        ${c.status === "aguardando" ? (cobraTaxa(c)
           ? `<button class="botao laranja" data-liberar="${c.id}" data-taxa="1">Recebi R$ ${c.taxa} · Liberar</button>`
-          : `<button class="botao verde" data-liberar="${c.id}">${c.tipo === "normal" ? "Liberar sem taxa (após " + esc(estado.taxa_ate) + ")" : "Liberar entrada"}</button>`) : ""}
+          : `<button class="botao verde" data-liberar="${c.id}">${c.taxa > 0 ? "Liberar sem taxa (após " + esc(estado.evento.taxa_ate) + ")" : "Liberar entrada"}</button>`) : ""}
         ${c.status === "presente" ? `<button class="botao leve pequeno" data-desfazer="${c.id}">Desfazer</button>` : ""}
       </div>
     </li>`).join("");
@@ -94,7 +100,7 @@ function renderLista() {
     b.disabled = true;
     try {
       const res = await api("/portaria/liberar", { method: "POST", body: { cadastro_id: b.dataset.liberar, taxa_recebida: !!b.dataset.taxa } });
-      toast(res.sem_taxa ? "Liberado sem taxa (depois das " + estado.taxa_ate + ")." : "Liberado.");
+      toast(res.sem_taxa ? "Liberado sem taxa (depois das " + estado.evento.taxa_ate + ")." : "Liberado.");
       await carregar();
     } catch (e) { toast(e.message, true); b.disabled = false; }
   });
@@ -113,24 +119,24 @@ async function listaAtualizada() {
 async function imprimirLista() {
   if (!(await listaAtualizada())) return;
   const e = estado, agora = new Date().toLocaleString("pt-BR", { timeZone: "America/Bahia", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
-  $("#impressao").innerHTML = `<h2 class="imp">Luau Tôa Tôa · sexta ${esc(e.luau_fmt)} · lista de cortesias</h2>
-    <p class="pequeno">Impresso em ${esc(agora)} · ${e.lista.length} nomes · Confira o documento. Taxa de serviço: receba R$ ${e.taxa} antes de deixar entrar, só até ${esc(e.taxa_ate)} (depois disso entra sem pagar).</p>
+  $("#impressao").innerHTML = `<h2 class="imp">${esc(e.evento.nome)} · ${esc(e.evento.dia)} ${esc(e.evento.edicao_fmt)} · lista de cortesias</h2>
+    <p class="pequeno">Impresso em ${esc(agora)} · ${e.lista.length} nomes · Confira o documento. Quem tem taxa: receba antes de deixar entrar${temSoOpenBar() ? " (só até " + esc(e.evento.taxa_ate) + "; depois disso entra sem pagar)" : ""}.</p>
     <table class="tab-impressao"><thead><tr><th>#</th><th>Nome</th><th>Tipo</th><th>Nascimento</th><th>Documento</th><th>Situação</th><th class="caixa">Pago</th><th class="caixa">Entrou</th></tr></thead><tbody>
-    ${e.lista.map((c, i) => `<tr><td>${i + 1}</td><td><b>${esc(c.nome)}</b></td><td>${c.tipo === "normal" ? "Taxa R$ " + c.taxa : esc(c.tipo_nome)}</td><td>${esc(fmtData(c.nascimento))}</td><td>${esc(c.documento ? c.documento.tipo + " " + fmtDoc(c.documento) : "")}</td><td>${esc(situacaoTexto(c))}</td><td class="caixa">${c.tipo === "normal" ? "☐" : "—"}</td><td class="caixa">☐</td></tr>`).join("")}
+    ${e.lista.map((c, i) => `<tr><td>${i + 1}</td><td><b>${esc(c.nome)}</b></td><td>${esc(c.tipo_nome)}${c.taxa > 0 ? " R$ " + c.taxa : ""}</td><td>${esc(fmtData(c.nascimento))}</td><td>${esc(c.documento ? c.documento.tipo + " " + fmtDoc(c.documento) : "")}</td><td>${esc(situacaoTexto(c))}</td><td class="caixa">${c.taxa > 0 ? "☐" : "—"}</td><td class="caixa">☐</td></tr>`).join("")}
     </tbody></table>`;
   window.print();
 }
 async function exportarLista() {
   if (!(await listaAtualizada())) return;
   const e = estado;
-  gerarXlsx("portaria-luau-" + e.luau + ".xlsx", [{ nome: "Luau " + fmtData(e.luau).replace(/\//g, "-"), linhas: [
+  gerarXlsx("portaria-" + EVENTO + "-" + e.evento.edicao + ".xlsx", [{ nome: e.evento.edicao_fmt.replace(/\//g, "-"), linhas: [
     ["#", "Nome", "Tipo", "Taxa (R$)", "Nascimento", "Documento", "Número", "Situação", "Entrou às", "Taxa recebida"],
-    ...e.lista.map((c, i) => [i + 1, c.nome, c.tipo_nome, c.taxa, fmtData(c.nascimento), c.documento ? c.documento.tipo : "", c.documento ? fmtDoc(c.documento) : "", c.status === "presente" ? "Entrou" : c.status === "nao_compareceu" ? "Não compareceu" : "Aguardando", c.liberado_em ? fmtHora(c.liberado_em) : "", c.tipo === "normal" ? (c.taxa_recebida ? "Sim" : "Não") : ""]),
+    ...e.lista.map((c, i) => [i + 1, c.nome, c.tipo_nome, c.taxa, fmtData(c.nascimento), c.documento ? c.documento.tipo : "", c.documento ? fmtDoc(c.documento) : "", c.status === "presente" ? "Entrou" : c.status === "nao_compareceu" ? "Não compareceu" : "Aguardando", c.liberado_em ? fmtHora(c.liberado_em) : "", c.taxa > 0 ? (c.taxa_recebida ? "Sim" : "Não") : ""]),
   ] }]);
 }
 // ------------------------------------------------------------ leitor de QR ---
 // Câmera traseira; decodifica com o leitor nativo do navegador (Chrome/Android) ou com a jsQR (iPhone e demais).
-// Vip Premium: o sistema libera na leitura. Taxa de serviço: só libera no "Pagamento realizado, liberar".
+// Grátis: o sistema libera na leitura. Com taxa: só libera no "Pagamento realizado, liberar".
 // O documento continua sendo conferido pelo porteiro (a tela mostra nome, nascimento e número).
 let leitor = null;
 async function abrirLeitor() {
@@ -207,12 +213,12 @@ async function processarQr(texto) {
   }
   if (r.resultado === "liberado") {
     bipar(true);
-    const el = telaResultado("verde", `<div class="grande">LIBERADO</div>${r.sem_taxa ? `<div class="det"><b>Taxa de serviço sem cobrança</b> (chegou depois das ${esc(estado ? estado.taxa_ate : "23:30")})</div>` : ""}${dadosPessoaQr(r)}<button class="botao branco" id="resOk">Ler próximo</button>`);
+    const el = telaResultado("verde", `<div class="grande">LIBERADO</div>${r.sem_taxa ? `<div class="det"><b>${esc(r.tipo_nome)} sem cobrança</b> (chegou depois das ${esc(estado ? estado.evento.taxa_ate || "" : "")})</div>` : ""}${dadosPessoaQr(r)}<button class="botao branco" id="resOk">Ler próximo</button>`);
     $("#resOk", el).onclick = () => voltarALer(el); return;
   }
   if (r.resultado === "pagamento") {
     bipar(true);
-    const el = telaResultado("laranja", `<div class="grande">RECEBER R$ ${esc(r.taxa)}</div><div class="det">Taxa de serviço</div>${dadosPessoaQr(r)}
+    const el = telaResultado("laranja", `<div class="grande">RECEBER R$ ${esc(r.taxa)}</div><div class="det">${esc(r.tipo_nome)}</div>${dadosPessoaQr(r)}
       <button class="botao branco" id="resPagar">Pagamento realizado, liberar</button><button class="botao leve" style="color:#fff;border-color:#fff" id="resCancelar">Cancelar</button>`);
     $("#resCancelar", el).onclick = () => voltarALer(el);
     $("#resPagar", el).onclick = async () => {
@@ -227,11 +233,11 @@ async function processarQr(texto) {
     return;
   }
   bipar(false);
-  const titulo = { ja_entrou: "JÁ ENTROU", outro_luau: "OUTRO LUAU", cancelado: "CANCELADA", invalido: "QR INVÁLIDO" }[r.resultado] || "NÃO LIBERADO";
+  const titulo = { ja_entrou: "JÁ ENTROU", outro_luau: "OUTRA DATA", outro_evento: "OUTRO EVENTO", cancelado: "CANCELADA", invalido: "QR INVÁLIDO" }[r.resultado] || "NÃO LIBERADO";
   const el = telaResultado("vermelho", `<div class="grande">${titulo}</div><div class="det">${esc(r.mensagem || "")}</div>${r.nome ? dadosPessoaQr(r) : ""}<button class="botao branco" id="resOk">Ler de novo</button>`);
   $("#resOk", el).onclick = () => voltarALer(el);
 }
-telaPin("portaria", carregar);
+telaPin(carregar, { titulo: "Portaria", precisa: (u) => u.portaria ? null : "Este usuário não opera a portaria deste evento." });
 </script>
 </body>
 </html>

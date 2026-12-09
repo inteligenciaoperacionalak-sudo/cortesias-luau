@@ -70,7 +70,22 @@ textarea{min-height:70px;resize:vertical}
 .selo.palco{background:var(--marinho);border-color:var(--marinho);color:var(--areia)}
 .selo.hugo{background:var(--marinho-claro);border-color:var(--marinho-claro);color:var(--areia)}
 .selo.admin{background:var(--vermelho);border-color:var(--vermelho);color:#fff}
-.selo.divergente{background:#fbe9e8;border-color:var(--vermelho);color:var(--vermelho)}
+/* Tipos de cortesia: cor escolhida na configuração do evento */
+.selo.cor-amarelo{background:var(--amarelo);border-color:var(--amarelo);color:var(--marinho-esc)}
+.selo.cor-marinho{background:var(--marinho);border-color:var(--amarelo);color:var(--amarelo)}
+.selo.cor-laranja{background:var(--laranja);border-color:var(--laranja);color:#fff}
+.selo.cor-verde{background:var(--verde);border-color:var(--verde);color:#fff}
+.selo.cor-vermelho{background:var(--vermelho);border-color:var(--vermelho);color:#fff}
+.selo.cor-areia{background:var(--areia);border-color:var(--areia-esc);color:var(--marinho-esc)}
+.selo.acontecendo{background:var(--vermelho);border-color:var(--vermelho);color:#fff;animation:pisca 1.6s infinite}
+@keyframes pisca{50%{opacity:.55}}
+.evento-cartao{background:var(--branco);border:1.5px solid var(--borda);border-radius:var(--raio);padding:16px;margin-bottom:12px;box-shadow:0 2px 8px rgba(20,28,77,.06)}
+.evento-cartao h3{margin:0 0 4px}
+.evento-cartao .usuarios{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.editor-bloco{border:1.5px solid var(--borda);border-radius:var(--raio);padding:12px;margin:10px 0;background:var(--areia-clara)}
+.editor-bloco .linha>div{flex:1;min-width:140px}
+.check{display:flex;align-items:center;gap:8px;margin:8px 0;font-weight:600}
+.check input{width:auto;margin:0}.selo.divergente{background:#fbe9e8;border-color:var(--vermelho);color:var(--vermelho)}
 .aviso{padding:10px 12px;border-radius:10px;font-size:14px;margin:10px 0}
 .aviso.erro{background:#fbe9e8;color:var(--vermelho);border:1px solid var(--vermelho)}
 .aviso.ok{background:#e6f3ea;color:var(--verde);border:1px solid var(--verde)}

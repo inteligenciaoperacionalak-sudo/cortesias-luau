@@ -3,33 +3,37 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Cortesias do Luau · Tôa Tôa</title>
+<title>Cortesias Tôa Tôa</title>
 <link rel="stylesheet" href="comum.css">
 </head>
 <body>
 <header class="topo"></header>
 <div class="faixa"></div>
-<main class="estreito">
-  <div class="cartao marinho">
-    <h2>Luau desta semana</h2>
-    <p id="luauInfo">Carregando…</p>
-    <p class="pequeno" style="color:var(--areia);opacity:.85">Toda cortesia vale só para o próximo Luau. Sábado às 8h a lista fecha e abre a da semana seguinte.</p>
-  </div>
-  <div class="entrada-grid">
-    <a href="palco.html"><b>Palco</b><span>Links do sorteio (cota semanal)</span></a>
-    <a href="hugo.html"><b>Coordenador Comercial</b><span>Links Vip Premium e Taxa de serviço</span></a>
-    <a href="portaria.html"><b>Portaria</b><span>Lista do Luau e liberação na entrada</span></a>
-    <a href="painel.html"><b>Administrativo</b><span>Painel, base geral, relatórios e registro</span></a>
-  </div>
-  <p class="centro pequeno" style="margin-top:18px">Recebeu um link de cadastro? Abra o link que chegou no seu WhatsApp.</p>
-</main>
+<main class="estreito"><div class="cartao"><p>Carregando…</p></div></main>
 <script src="comum.js"></script>
 <script>
-montarTopo("Entrada", "");
-api("/estado").then((e) => {
-  $("#luauInfo").innerHTML = `Sexta-feira, <b style="color:var(--amarelo)">${fmtData(e.luau)}</b>`;
-  $("#topoSub").textContent = e.empresa || "";
-}).catch((e) => { $("#luauInfo").textContent = e.message; });
+// Entrada do Cortesias Tôa Tôa: escolha o evento e quem você é; o PIN salvo no aparelho entra direto.
+montarTopo("Cortesias Tôa Tôa", "");
+const ARQUIVO = { painel: "painel.html", distribuir: "distribuir.html", portaria: "portaria.html" };
+(async () => {
+  try {
+    sessionStorage.removeItem("ct_eventos");
+    const pub = await eventosPublicos();
+    $("#topoSub").textContent = pub.empresa || "";
+    $("main").innerHTML = `
+      ${pub.eventos.length ? pub.eventos.map((ev) => `
+        <div class="evento-cartao">
+          <h3>${esc(ev.nome)} ${ev.acontecendo ? `<span class="selo acontecendo">Acontecendo</span>` : `<span class="selo ativo">Ativo</span>`}</h3>
+          <div class="pequeno">${ev.frequencia === "semanal" ? "Toda " + esc(ev.dia) + " · próxima: " : ""}<b>${esc(ev.dia_longo)}, ${esc(ev.edicao_fmt)}</b> às ${esc(ev.inicio)}</div>
+          <div class="usuarios">${ev.usuarios.map((u) => `<a class="botao leve" href="${ARQUIVO[u.tela] || "distribuir.html"}?e=${encodeURIComponent(ev.slug)}&u=${encodeURIComponent(u.codigo)}">${esc(u.nome)}</a>`).join("")}</div>
+        </div>`).join("") : `<div class="cartao"><p>Nenhum evento ativo no momento.</p></div>`}
+      <div class="entrada-grid" style="margin-top:6px">
+        <a href="eventos.html"><b>Diretoria</b><span>Criar e configurar eventos, usuários e PINs</span></a>
+        <a href="ingresso.html"><b>Recuperar meu ingresso</b><span>Para convidados: documento + data de nascimento</span></a>
+      </div>
+      <p class="centro pequeno" style="margin-top:18px">Recebeu um link de cadastro? Abra o link que chegou no seu WhatsApp.</p>`;
+  } catch (e) { $("main").innerHTML = `<div class="cartao"><div class="aviso erro">${esc(e.message)}</div></div>`; }
+})();
 </script>
 </body>
 </html>

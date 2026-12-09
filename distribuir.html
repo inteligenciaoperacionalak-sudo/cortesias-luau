@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Distribuir cortesias · Cortesias Tôa Tôa</title>
+<link rel="stylesheet" href="comum.css">
+<style>
+.so-imprime{display:none}
+@media print{ .so-imprime{display:block} #listaEv li{break-inside:avoid} }
+</style>
+</head>
+<body>
+<header class="topo"></header>
+<div class="faixa"></div>
+<main class="estreito"></main>
+<script src="comum.js"></script>
+<script src="qrcode.js"></script>
+<script>
+// Tela de quem distribui cortesias (no Luau: Palco e Coordenador Comercial). As abas, cotas e tipos vêm da configuração do evento.
+montarTopo("Distribuir cortesias", "");
+let estado = null, lista = null, aba = null, busca = "", filtro = "";
+
+async function carregar() {
+  estado = await api("/distribuir");
+  if (estado.usuario.lista !== "nao") lista = await api("/lista");
+  if (!aba || (aba !== "lista" && !estado.abas.some((a) => a.id === aba))) aba = estado.abas.length ? estado.abas[0].id : "lista";
+  render();
+}
+const venceTexto = () => { const f = estado.evento.fecha_em; return new Date(f).toLocaleDateString("pt-BR", { timeZone: "America/Bahia", weekday: "long" }) + " às " + fmtHora(f); };
+
+function render() {
+  const e = estado, ev = e.evento;
+  montarTopo(e.usuario.nome, ev.nome + " · " + ev.dia + " " + ev.edicao_fmt);
+  const tel = $("#tel") ? $("#tel").value : "", nota = $("#nota") ? $("#nota").value : "";
+  const a = e.abas.find((x) => x.id === aba);
+  const abas = [...e.abas.map((x) => [x.id, x.rotulo + (x.cota !== null ? " · " + x.restantes + "/" + x.cota : "")]), ...(e.usuario.lista !== "nao" ? [["lista", "Lista"]] : [])];
+  $("main").innerHTML = `
+    ${e.usuario.portaria ? `<a class="botao amarelo largo ler-qr nao-imprime" href="${tela("portaria.html", USUARIO)}">Abrir a portaria (ler QR e liberar entrada)</a>` : ""}
+    ${e.bloqueio ? `<div class="aviso erro nao-imprime">${esc(e.bloqueio)}</div>` : ""}
+    ${abas.length > 1 ? `<div class="abas nao-imprime">${abas.map(([k, n]) => `<button class="${aba === k ? "ativa" : ""}" data-aba="${esc(k)}">${esc(n)}</button>`).join("")}</div>` : ""}
+    <div id="conteudo"></div>
+    <p class="centro pequeno nao-imprime"><a href="index.html">voltar</a> · <a href="#" id="sair">sair deste aparelho</a></p>`;
+  $$("[data-aba]").forEach((b) => b.onclick = () => { aba = b.dataset.aba; render(); });
+  $("#sair").onclick = (x) => { x.preventDefault(); sair(); };
+  if (aba === "lista") return renderLista();
+  if (!a) { $("#conteudo").innerHTML = `<div class="cartao"><p>Nenhuma aba de cortesia configurada para você.</p></div>`; return; }
+  const pode = !e.bloqueio && (a.cota === null || a.restantes > 0);
+  const beneficio = a.taxa > 0 ? `entrada pagando <b>R$ ${a.taxa}</b> de ${esc(a.tipo_nome.toLowerCase())} na portaria` : `entrada 100% gratuita${a.beneficio ? ", com " + esc(a.beneficio) : ""}`;
+  $("#conteudo").innerHTML = `
+    <div class="cards">
+      ${a.cota !== null ? `<div class="card destaque"><div class="n">${a.restantes}</div><div class="r">links restantes nesta data</div></div>
+      <div class="card"><div class="n">${a.usados}<span style="font-size:14px;color:var(--suave)"> / ${a.cota}</span></div><div class="r">enviados</div></div>`
+      : `<div class="card"><div class="n">${a.usados}</div><div class="r">links gerados nesta data</div></div>
+      <div class="card"><div class="n">${a.links.filter((l) => l.status === "usado").length}</div><div class="r">cadastros concluídos</div></div>`}
+      <div class="card"><div class="n" style="font-size:16px;padding-top:6px">${esc(venceTexto())}</div><div class="r">os links vencem</div></div>
+    </div>
+    <div class="cartao">
+      <h2>Enviar ${esc(a.rotulo)} ${seloTipo(a)}</h2>
+      <p class="pequeno">Para o ${esc(ev.nome)} de <b>${esc(ev.dia)} ${esc(ev.edicao_fmt)}</b>, com ${beneficio}. Cada link (ou QR Code) vale uma vez.${a.pede_obs ? " No cadastro a pessoa escreve por que tem acesso à cortesia." : ""}</p>
+      <label>WhatsApp da pessoa (opcional — só para abrir a mensagem pronta)</label>
+      <input id="tel" type="tel" inputmode="numeric" placeholder="(73) 99999-9999" ${pode ? "" : "disabled"}>
+      <label>Anotação (opcional — ex.: nome, função, parceiro)</label>
+      <input id="nota" maxlength="80" ${pode ? "" : "disabled"}>
+      <div id="erro" class="aviso erro oculto"></div>
+      <div class="linha" style="margin-top:12px">
+        <button class="botao amarelo" id="gerarCopiar" ${pode ? "" : "disabled"}>${pode || e.bloqueio ? "Gerar e copiar link" : "Cota esgotada"}</button>
+        <button class="botao verde" id="enviar" ${pode ? "" : "disabled"}>Gerar e abrir no WhatsApp</button>
+        <button class="botao" id="gerarQr" ${pode ? "" : "disabled"}>Gerar QR Code</button>
+      </div>
+      <div id="reenviar" class="oculto"></div>
+    </div>
+    <div class="cartao">
+      <h3>Links desta data · ${esc(a.rotulo)}</h3>
+      ${a.links.length ? `<ul class="lista">${a.links.map((l) => `
+        <li>
+          <div class="info"><div class="nome">${destinoLink(l)}</div>
+          <div class="det">${esc(fmtDataHora(l.criado_em))}${l.nota ? " · " + esc(l.nota) : ""}${l.usado_em ? " · cadastrou " + esc(fmtDataHora(l.usado_em)) : ""}</div></div>
+          <span class="selo ${l.status}">${STATUS_NOME[l.status]}</span>
+          ${l.status === "enviado" && l.telefone ? `<button class="botao leve pequeno" data-reenviar="${l.token}">Reenviar</button>` : ""}${l.status === "enviado" ? `<button class="botao leve pequeno" data-copiar="${l.token}">Copiar link</button><button class="botao leve pequeno" data-qr="${l.token}">Mostrar QR</button>` : ""}
+        </li>`).join("")}</ul>` : `<p class="pequeno">Nenhum link enviado ainda nesta data.</p>`}
+    </div>`;
+  $("#tel").value = tel; $("#nota").value = nota;
+  mascaraTel($("#tel"));
+  $("#enviar").onclick = () => enviar(true);
+  $("#gerarCopiar").onclick = () => enviar(false);
+  $("#gerarQr").onclick = gerarQr;
+  $("#tel").addEventListener("keydown", (x) => { if (x.key === "Enter") enviar(true); });
+  $$("[data-copiar]").forEach((b) => b.onclick = () => copiarTexto(linkCadastro(b.dataset.copiar), "Link copiado."));
+  $$("[data-qr]").forEach((b) => b.onclick = () => mostrarQr(a.links.find((l) => l.token === b.dataset.qr), { aoFechar: carregar }));
+  $$("[data-reenviar]").forEach((b) => b.onclick = () => { const l = a.links.find((x) => x.token === b.dataset.reenviar); window.open(urlWhats(l.telefone, mensagemWhats(l)), "_blank"); });
+}
+
+function renderLista() {
+  const r = lista.resumo, tipos = Object.values(r.por_tipo).filter((t) => t.total).map((t) => t.total + " " + t.nome).join(" · ");
+  $("#conteudo").innerHTML = `
+    <div class="cartao">
+      <h3>Lista de ${esc(lista.evento.dia)} ${esc(lista.evento.edicao_fmt)}</h3>
+      <p class="pequeno nao-imprime">Só para consulta: todos os nomes da lista. A liberação é feita pela portaria.</p>
+      <p class="pequeno so-imprime">${r.total} na lista (${esc(tipos)}) · ${r.presentes} entraram · impressa em ${esc(fmtDataHoraCompleta(new Date().toISOString()))}</p>
+      <div class="cards" style="margin-bottom:10px">
+        <div class="card btn ${filtro === "" ? "ativo" : ""}" data-f=""><div class="n">${r.total}</div><div class="r">na lista${tipos ? " · " + esc(tipos) : ""}</div></div>
+        <div class="card btn ${filtro === "aguardando" ? "ativo" : ""}" data-f="aguardando"><div class="n">${r.aguardando}</div><div class="r">ainda não entraram</div></div>
+        <div class="card btn destaque ${filtro === "presente" ? "ativo" : ""}" data-f="presente"><div class="n">${r.presentes}</div><div class="r">entraram</div></div>
+      </div>
+      <div class="ferramentas"><input id="busca" placeholder="Buscar pelo nome…" value="${esc(busca)}" autocomplete="off"><button class="botao leve pequeno" id="atualizar">Atualizar</button><button class="botao leve pequeno" id="imprimir">Imprimir lista</button></div>
+      <ul class="lista" id="listaEv"></ul>
+    </div>`;
+  $$("[data-f]").forEach((c) => c.onclick = () => { filtro = c.dataset.f; renderLista(); });
+  $("#busca").addEventListener("input", (x) => { busca = x.target.value; itensLista(); });
+  $("#atualizar").onclick = carregar;
+  $("#imprimir").onclick = async () => {
+    try { lista = await api("/lista"); } catch (x) { return toast(x.message, true); }
+    const f = filtro, b = busca; filtro = ""; busca = ""; renderLista(); window.print(); filtro = f; busca = b; renderLista();
+  };
+  itensLista();
+}
+function itensLista() {
+  const q = normBusca(busca.trim());
+  const itens = lista.lista.filter((c) => (!filtro || c.status === filtro) && (!q || c.nome_busca.includes(q)));
+  $("#listaEv").innerHTML = itens.length ? itens.map((c) => `
+    <li class="${c.status}">
+      <div class="info"><div class="nome">${esc(c.nome)} ${seloTipo(c)}</div>
+      <div class="det">${esc(c.origem_nome)}${c.status === "presente" ? " · entrou às <b>" + esc(fmtHora(c.liberado_em)) + "</b>" : ""}</div></div>
+      <span class="selo ${c.status}">${STATUS_NOME[c.status]}</span>
+    </li>`).join("") : `<li><div class="info"><div class="det">${q ? "<b>Não consta</b> na lista." : "Ninguém nesta lista ainda."}</div></div></li>`;
+}
+
+async function enviar(whats) {
+  const erro = $("#erro"); erro.classList.add("oculto");
+  if (whats && !$("#tel").value.replace(/\D/g, "")) { erro.textContent = "Para abrir no WhatsApp, digite o número. Sem número, use \"Gerar e copiar link\" ou \"Gerar QR Code\"."; erro.classList.remove("oculto"); return; }
+  $("#enviar").disabled = true; $("#gerarCopiar").disabled = true;
+  try {
+    const r = await api("/distribuir/enviar", { method: "POST", body: { aba, telefone: $("#tel").value, nota: $("#nota").value } });
+    const token = r.link.token, tel = r.link.telefone;
+    const url = tel ? urlWhats(tel, mensagemWhats(r.link)) : null;
+    let janela = null;
+    if (whats && url) janela = window.open(url, "_blank"); else await copiarTexto(linkCadastro(token), "Link copiado.");
+    toast("Link gerado." + (r.restantes !== null ? " Restam " + r.restantes + "." : ""));
+    $("#tel").value = ""; $("#nota").value = "";
+    await carregar();
+    const box = $("#reenviar"); box.classList.remove("oculto");
+    box.innerHTML = `<div class="aviso ok" style="margin-top:10px">Link gerado${tel ? " para " + esc(fmtTel(tel)) : ""}. Vale uma vez.</div><div class="linha"><button class="botao leve" id="copiarNovo">Copiar link</button>${url ? `<a class="botao verde" href="${url}" target="_blank">${janela ? "Abrir de novo no WhatsApp" : "Abrir no WhatsApp"}</a>` : ""}</div>`;
+    $("#copiarNovo").onclick = () => copiarTexto(linkCadastro(token), "Link copiado.");
+  } catch (x) { erro.textContent = x.message; erro.classList.remove("oculto"); $("#enviar").disabled = false; $("#gerarCopiar").disabled = false; }
+}
+// QR Code: link sem número, mostrado na tela; conta na cota como os outros
+async function gerarQr() {
+  const erro = $("#erro"); if (erro) erro.classList.add("oculto");
+  try {
+    const r = await api("/distribuir/enviar", { method: "POST", body: { aba, qr: true, nota: $("#nota") ? $("#nota").value : "" } });
+    await carregar();
+    const a = estado.abas.find((x) => x.id === aba);
+    mostrarQr(r.link, { titulo: a.rotulo + (r.restantes !== null ? " · restam " + r.restantes : ""), proximo: r.restantes === null || r.restantes > 0 ? gerarQr : null, aoFechar: carregar });
+  } catch (x) { if (erro) { erro.textContent = x.message; erro.classList.remove("oculto"); } else toast(x.message, true); }
+}
+telaPin(carregar, { titulo: "Distribuir cortesias" });
+</script>
+</body>
+</html>

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Meu ingresso · Luau Tôa Tôa</title>
+<title>Meu ingresso · Tôa Tôa</title>
 <link rel="stylesheet" href="comum.css">
 </head>
 <body>
@@ -17,7 +17,7 @@
 montarTopo("Meu ingresso", "");
 function formulario() {
   $("main").innerHTML = `
-    <div class="cartao marinho"><h2>Recuperar meu ingresso</h2><p>Fez o cadastro de cortesia para o Luau desta semana? Digite o documento que usou no cadastro e a sua data de nascimento.</p></div>
+    <div class="cartao marinho"><h2>Recuperar meu ingresso</h2><p>Fez o cadastro de uma cortesia do Tôa Tôa? Digite o documento que usou no cadastro e a sua data de nascimento.</p></div>
     <div class="cartao">
       <label>CPF ou RG</label>
       <input id="doc" inputmode="text" autocomplete="off" placeholder="000.000.000-00 ou RG">
@@ -33,8 +33,17 @@ function formulario() {
     $("#buscar").disabled = true;
     try {
       const r = await api("/ingresso", { method: "POST", body: { documento: $("#doc").value, nascimento: $("#nasc").value } });
-      $("main").innerHTML = `<div class="cartao marinho centro"><h2>Seu ingresso</h2><p>Mostre este QR na portaria junto com o seu <b>${esc(r.ingresso.documento.tipo)}</b>.</p></div>${cartaoIngresso(r.ingresso)}<p class="centro pequeno"><a href="ingresso.html">buscar outro</a></p>`;
-      ligarIngresso(r.ingresso);
+      // Pode ter ingresso em mais de um evento: mostra um por vez, com botões para trocar
+      const lista = r.ingressos || [r.ingresso];
+      const mostrar = (i) => {
+        const g = lista[i];
+        $("main").innerHTML = `<div class="cartao marinho centro"><h2>Seu ingresso</h2><p>Mostre este QR na portaria junto com o seu <b>${esc(g.documento.tipo)}</b>.</p></div>
+          ${lista.length > 1 ? `<div class="abas">${lista.map((x, j) => `<button class="${i === j ? "ativa" : ""}" data-i="${j}">${esc(x.evento)} · ${esc(x.luau_fmt)}</button>`).join("")}</div>` : ""}
+          ${cartaoIngresso(g)}<p class="centro pequeno"><a href="ingresso.html">buscar outro</a></p>`;
+        ligarIngresso(g);
+        $$("[data-i]").forEach((b) => b.onclick = () => mostrar(Number(b.dataset.i)));
+      };
+      mostrar(0);
     } catch (e) { erro.textContent = e.message; erro.classList.remove("oculto"); $("#buscar").disabled = false; }
   };
 }

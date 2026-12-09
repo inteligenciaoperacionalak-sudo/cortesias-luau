@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Cadastro · Luau Tôa Tôa</title>
+<title>Cadastro de cortesia · Tôa Tôa</title>
 <link rel="stylesheet" href="comum.css">
 </head>
 <body>
@@ -22,12 +22,10 @@ function erroFinal(msg) {
   mostrar(`<div class="cartao"><h2>Ops</h2><div class="aviso erro">${esc(msg)}</div><p class="pequeno">Se acha que é engano, fale com quem te enviou o link.</p></div>`);
 }
 function cabecalho() {
-  const beneficio = link.tipo === "camarote"
-    ? `<b>Vip Camarote</b> — entrada 100% gratuita, com acesso ao camarote`
-    : link.tipo === "premium"
-    ? `<b>Vip Premium</b> — entrada 100% gratuita`
-    : `<b>Taxa de serviço</b> — entrada pagando só <b>R$ ${link.taxa}</b> de taxa de serviço, na portaria`;
-  return `<div class="cartao marinho"><h2>Luau Tôa Tôa · sexta ${esc(link.luau_fmt)}</h2><p>${beneficio}.</p><p class="pequeno" style="color:var(--areia);opacity:.85">Esta cortesia vale só para esse Luau e para uma pessoa. Na portaria, apresente o documento que você usar aqui.</p></div>`;
+  const beneficio = link.taxa > 0
+    ? `<b>${esc(link.tipo_nome)}</b> — entrada pagando só <b>R$ ${link.taxa}</b> de ${esc(link.tipo_nome.toLowerCase())}, na portaria`
+    : `<b>${esc(link.tipo_nome)}</b> — entrada 100% gratuita${link.beneficio ? ", com " + esc(link.beneficio) : ""}`;
+  return `<div class="cartao marinho"><h2>${esc(link.evento)} · ${esc(link.dia)} ${esc(link.luau_fmt)}</h2><p>${beneficio}.</p><p class="pequeno" style="color:var(--areia);opacity:.85">Esta cortesia vale só para essa data e para uma pessoa. Na portaria, apresente o documento que você usar aqui.</p></div>`;
 }
 
 function passo1() {
@@ -68,7 +66,7 @@ function passo2() {
       <input id="tel" type="tel" inputmode="numeric" value="${esc(d.telefone ? fmtTel(d.telefone) : "")}" placeholder="(73) 99999-9999">
       <label>Data de nascimento</label>
       <input id="nasc" type="date" value="${esc(d.nascimento || "")}" min="1900-01-01" max="${new Date().toISOString().slice(0, 10)}">
-      ${link.pede_observacao ? `<label>Por que você tem acesso ao Vip? (obrigatório)</label>
+      ${link.pede_observacao ? `<label>Por que você tem acesso à cortesia? (obrigatório)</label>
       <textarea id="obs" maxlength="200" placeholder="Ex.: sou guia de turismo da agência X / parceiro hotel Y"></textarea>` : ""}
       <div id="erro" class="aviso erro oculto"></div>
       <button class="botao largo amarelo" id="concluir" style="margin-top:12px">Concluir cadastro</button>
@@ -90,12 +88,12 @@ function concluido(r, telefone) {
   mostrar(`
     <div class="cartao marinho centro">
       <h2 style="font-size:24px">Pronto, ${esc(r.nome.split(" ")[0])}!</h2>
-      <p>Seu nome está na lista do <b style="color:var(--amarelo)">Luau de sexta ${esc(r.luau_fmt)}</b>. Este é o seu ingresso: <b>salve na galeria ou em PDF</b> e mostre na portaria junto com o seu <b>${esc(r.documento.tipo)}</b>.</p>
+      <p>Seu nome está na lista do <b style="color:var(--amarelo)">${esc(r.evento)} de ${esc(r.dia)} ${esc(r.luau_fmt)}</b>. Este é o seu ingresso: <b>salve na galeria ou em PDF</b> e mostre na portaria junto com o seu <b>${esc(r.documento.tipo)}</b>.</p>
     </div>
     ${r.ingresso ? cartaoIngresso(r.ingresso) : ""}`);
   if (r.ingresso) ligarIngresso(r.ingresso, telefone);
 }
-// Link já usado: mostra o ingresso de novo (enquanto valer para o Luau da semana)
+// Link já usado: mostra o ingresso de novo (enquanto a lista daquela data estiver aberta)
 function mostrarIngresso(g) {
   mostrar(`<div class="cartao marinho centro"><h2>Seu ingresso</h2><p>Mostre este QR na portaria junto com o seu <b>${esc(g.documento.tipo)}</b>.</p></div>${cartaoIngresso(g)}`);
   ligarIngresso(g);
