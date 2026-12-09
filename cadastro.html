@@ -26,7 +26,7 @@ function cabecalho() {
     ? `<b>Vip Camarote</b> — entrada 100% gratuita, com acesso ao camarote`
     : link.tipo === "premium"
     ? `<b>Vip Premium</b> — entrada 100% gratuita`
-    : `<b>Taxa de serviço</b> — entrada pagando só <b>R$ ${link.taxa}</b> de taxa de serviço na portaria, com open bar até ${esc(link.taxa_ate || "23:30")}. Chegando depois das ${esc(link.taxa_ate || "23:30")}, você não paga a taxa`;
+    : `<b>Taxa de serviço</b> — entrada pagando só <b>R$ ${link.taxa}</b> de taxa de serviço, na portaria`;
   return `<div class="cartao marinho"><h2>Luau Tôa Tôa · sexta ${esc(link.luau_fmt)}</h2><p>${beneficio}.</p><p class="pequeno" style="color:var(--areia);opacity:.85">Esta cortesia vale só para esse Luau e para uma pessoa. Na portaria, apresente o documento que você usar aqui.</p></div>`;
 }
 
