@@ -1,71 +1,58 @@
-// Cortesias do Luau — API (Tôa Tôa)
-// Quatro perfis com PIN próprio (criados/trocados com o PIN do setor de compras, config.admin_pin, como nos outros sistemas):
-//   palco    — duas abas, cada uma com cota semanal própria (recarregam sábado 3h30):
-//              Sorteio       — links Vip Premium grátis (config.lu_cota_palco, padrão 25)
-//              Colaboradores — links com taxa de serviço, para os funcionários do palco (config.lu_cota_colab, padrão 15)
-//   hugo     — Coordenador Comercial: envia links Vip Premium (R$ 0) e Taxa de serviço, sem cota;
-//              vê a lista do Luau da vez só para consulta (sem documento, nascimento ou telefone)
-//   portaria — vê só a lista do Luau da semana, confere o documento e libera (clique obrigatório)
-//   admin    — painel: base geral, histórico por pessoa, links próprios (origem "admin"), alertas, cadastro manual, exportação; entra em todas as telas
-// Regras da semana (horário da Bahia, UTC-3):
-//   - toda cortesia vale só para o PRÓXIMO Luau (sexta); uma lista por semana
-//   - link do Hugo vence sábado 3h30; link do palco vence sábado 3h30
-//   - sábado 3h30 o Luau fecha: quem não teve presença vira "não compareceu", todo mundo da lista vira INATIVO,
-//     a cota do palco recarrega e abre a lista do próximo Luau (feito "por demanda", na primeira chamada depois da hora)
-//   - pessoa INATIVA só volta a ativar entrando por um novo link (o documento puxa os dados)
-//   - 05/11/2026: o número de destino do link é opcional (sem número, o link é só copiado); com número, o cadastro com outro telefone fica marcado "divergente"
-//   - 26/11/2026: taxa de serviço do Vip normal R$ 50 (config.lu_taxa_normal muda sem novo deploy). Cada cadastro guarda
-//     o valor vigente (lu_cadastros.taxa_valor), então mudar a taxa não altera Luaus passados.
-//     Links podem ser gerados para QR Code (lu_links.via_qr): mesmo link de uso único, mostrado na tela para a pessoa ler.
-//   - 06/12/2026: "Vip normal" passa a se chamar "Taxa de serviço" (o código interno continua "normal").
-//     Palco: sorteio 25 + colaboradores 15 por semana. Colaborador = link do palco com tipo "normal"; não conta no alerta de palco repetido.
-//   - 06/12/2026: ingresso com QR Code. Cada cadastro ganha lu_cadastros.entrada_token (16 caracteres); o QR leva "LUAU-TOA:<código>".
-//     A pessoa salva o ingresso (imagem/PDF), reabre pelo link ou recupera com documento + nascimento (/api/ingresso).
-//     Portaria lê o QR (/api/portaria/qr): Vip Premium libera na hora; Taxa de serviço só depois do "Pagamento realizado, liberar".
-//     O documento continua sendo conferido fisicamente.
-//   - 09/12/2026: o PIN do Coordenador Comercial também abre a portaria (botão "Abrir a portaria" na tela dele).
-//   - 09/12/2026: terceiro tipo "camarote" (Vip Camarote): grátis, libera direto no QR. Só Coordenador Comercial e administrativo geram (o palco não).
-//   - 09/12/2026: o Luau encerra sábado 3:30 (antes era 8h): links vencem, a portaria fecha a lista e abre a semana seguinte.
-//   - 09/12/2026: a Taxa de serviço é o open bar (22h às 23:30). Depois do horário config.lu_taxa_ate (padrão 23:30) da noite do Luau,
-//     a Taxa de serviço libera direto, sem cobrança (taxa_recebida = false, log com sem_taxa).
+// Cortesias Tôa Tôa — API (função "luau": o endereço foi mantido para não quebrar links já enviados)
+// Vários eventos, cada um com a sua configuração (ct_eventos): frequência (toda semana / data única), horários,
+// open bar, tipos de cortesia e usuários. O Luau é o evento "luau".
+//
+// Conceitos
+//   - Evento: configuração + status manual (ativo/inativo). "Acontecendo" = ativo e dentro da noite da edição (calculado).
+//   - Edição: uma noite do evento (tabela lu_luaus, uma linha por evento+data). A edição "da vez" é a próxima que ainda
+//     não encerrou. No encerramento (fecha_dias + fecha_hora depois do dia do evento; Luau: sábado 3:30) os links vencem,
+//     quem não entrou vira "não compareceu" e abre a edição seguinte. Evento de data única vira inativo sozinho.
+//   - Tipo de cortesia: nome, cor, taxa (0 = grátis), "cobra só até o fim do open bar".
+//   - Usuário (por evento): abas de geração (tipo, cota por edição, pede observação, alerta de repetição, mensagem),
+//     ver lista (não/resumida/completa), opera portaria, administra o evento.
+//   - Login (ct_logins): o PIN. Vários usuários de eventos diferentes podem usar o mesmo login (= mesmo PIN).
+//     hash = sha256(prefixo + pin); logins do Luau mantêm o prefixo antigo "luau:<perfil>:".
+//     Login "casa" (diretoria) administra todos os eventos e vê a base inteira.
+//   - Criar/trocar PIN exige o PIN do setor de compras (config.admin_pin).
+//   - O QR do ingresso leva "<prefixo do evento>:<código de 16>" (Luau: LUAU-TOA). Só a portaria, com PIN, libera.
+//   - A taxa de um cadastro é guardada (lu_cadastros.taxa_valor): mudar a configuração não muda o que já foi feito.
+//   - O horário do fim do open bar é informação interna: não vai para telas/mensagens do convidado.
+// Histórico do Luau: 05/11 telefone opcional; 26/11 taxa R$ 50 e link por QR; 06/12 Taxa de serviço, abas do palco e
+// ingresso com QR; 09/12 coordenador opera a portaria, Vip Camarote, taxa só até o fim do open bar, encerramento 3:30,
+// e o sistema vira Cortesias Tôa Tôa (eventos).
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
-const db = createClient(
-  Deno.env.get("SUPABASE_URL")!,
-  Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
-  { auth: { persistSession: false } },
-);
+const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
 
 const CORS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "content-type, x-pin, x-perfil",
+  "Access-Control-Allow-Headers": "content-type, x-pin, x-perfil, x-usuario, x-evento",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
 };
-
-const PERFIS: Record<string, string> = { palco: "Palco", hugo: "Coordenador Comercial", portaria: "Portaria", admin: "Administrativo" };
-const TIPOS: Record<string, string> = { premium: "Vip Premium", normal: "Taxa de serviço", camarote: "Vip Camarote" };
-const TAXA_PADRAO = 50;
-const TAXA_ATE_PADRAO = "23:30"; // fim do open bar: depois disso a Taxa de serviço não é cobrada
-const COTA_PADRAO = 25;
-const COTA_COLAB_PADRAO = 15;
 const ALFABETO = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const FUSO_MS = 3 * 3600 * 1000; // Bahia = UTC-3, sem horário de verão
-const FECHA_MIN = 3 * 60 + 30; // sábado 3:30 (Bahia): o Luau encerra e abre a lista da semana seguinte
+const CORES = ["amarelo", "marinho", "laranja", "verde", "vermelho", "areia"];
+const DIAS = ["domingo", "segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado"];
+const DIAS_CURTO = ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"];
 
-// Taxa vigente, lida uma vez por chamada (config.lu_taxa_normal; padrão R$ 50)
-let TAXA = TAXA_PADRAO;
-let TAXA_ATE = TAXA_ATE_PADRAO;
-
-type Luau = { id: string; data: string; status: string; aberto_em: string; fechado_em: string | null; fechado_por: string | null };
+type Tipo = { codigo: string; nome: string; cor: string; taxa: number; so_open_bar: boolean; beneficio?: string };
+type Aba = { id: string; rotulo: string; tipo: string; cota: number | null; pede_obs: boolean; alerta: boolean; mensagem?: string | null };
+type Usuario = { codigo: string; nome: string; login_id: string | null; abas: Aba[]; lista: string; portaria: boolean; admin: boolean };
+type Evento = {
+  id: string; slug: string; nome: string; status: string; frequencia: string; dia_semana: number | null; data: string | null;
+  hora_inicio: string; fecha_dias: number; fecha_hora: string; open_bar: boolean; open_bar_ate: string | null; qr_prefixo: string;
+  tipos: Tipo[]; usuarios: Usuario[]; ordem: number;
+};
+type Login = { id: string; nome: string; prefixo: string; pin_hash: string | null; casa: boolean };
+type Edicao = { id: string; evento_id: string; data: string; status: string; aberto_em: string; fechado_em: string | null; fechado_por: string | null };
 type Pessoa = { id: string; cpf: string | null; rg: string | null; nome: string; nome_busca: string; telefone: string; nascimento: string; status: string; criado_em: string; atualizado_em: string };
-type Link = { id: string; token: string; luau_id: string; origem: string; tipo: string; telefone_destino: string | null; nota: string | null; gerado_por: string; criado_em: string; expira_em: string; usado_em: string | null; cadastro_id: string | null; via_qr: boolean };
-type Cadastro = { id: string; luau_id: string; pessoa_id: string; link_id: string | null; origem: string; tipo: string; observacao: string | null; telefone_informado: string; telefone_divergente: boolean; status: string; liberado_em: string | null; liberado_por: string | null; taxa_recebida: boolean; desfeito_em: string | null; desfeito_por: string | null; criado_em: string; taxa_valor: number | null };
+type Link = { id: string; token: string; luau_id: string; evento_id: string; origem: string; aba: string | null; tipo: string; telefone_destino: string | null; nota: string | null; gerado_por: string; criado_em: string; expira_em: string; usado_em: string | null; cadastro_id: string | null; via_qr: boolean };
+type Cadastro = { id: string; luau_id: string; evento_id: string; pessoa_id: string; link_id: string | null; origem: string; tipo: string; observacao: string | null; telefone_informado: string; telefone_divergente: boolean; status: string; liberado_em: string | null; liberado_por: string | null; taxa_recebida: boolean; desfeito_em: string | null; desfeito_por: string | null; criado_em: string; taxa_valor: number | null; entrada_token: string | null };
+type Quem = { codigo: string; nome: string; casa: boolean; abas: Aba[]; lista: string; portaria: boolean; admin: boolean };
 
 // ------------------------------------------------------------------ util ---
-function json(data: unknown, status = 200): Response {
-  return new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json; charset=utf-8", ...CORS } });
-}
+const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json; charset=utf-8", ...CORS } });
 async function sha256(s: string): Promise<string> {
   const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
   return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -74,30 +61,22 @@ async function getConfig(chave: string): Promise<string | null> {
   const { data } = await db.from("config").select("valor").eq("chave", chave).maybeSingle();
   return data ? data.valor : null;
 }
-async function taxaNormal(): Promise<number> {
-  const v = Number(await getConfig("lu_taxa_normal"));
-  return Number.isInteger(v) && v > 0 ? v : TAXA_PADRAO;
-}
-async function taxaAte(): Promise<string> {
-  const v = String(await getConfig("lu_taxa_ate") || "");
-  return /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : TAXA_ATE_PADRAO;
-}
-// Instante em que a cobrança da taxa acaba na noite do Luau (horário da Bahia). Horários antes das 8h contam como madrugada de sábado.
-function fimTaxa(luau: string): string {
-  const [h, m] = TAXA_ATE.split(":").map(Number);
-  const d = new Date(luau + "T00:00:00Z").getTime() + (h < 8 ? 24 : 0) * 3600e3 + h * 3600e3 + m * 60e3 + FUSO_MS;
-  return new Date(d).toISOString();
-}
-const cobraTaxa = (luau: string) => Date.now() < Date.parse(fimTaxa(luau));
-const hashPerfil = (perfil: string, pin: string) => sha256("luau:" + perfil + ":" + pin);
 const espera = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const uuidOk = (v: unknown) => /^[0-9a-f-]{36}$/.test(String(v || ""));
 const dataOk = (v: unknown) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || "")) && !isNaN(Date.parse(String(v)));
+const horaOk = (v: unknown) => /^([01]\d|2[0-3]):[0-5]\d$/.test(String(v || ""));
 const limpa = (v: unknown, max = 80) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, max);
 const normBusca = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase();
-const isoDia = (d: Date) => d.toISOString().slice(0, 10);
-// Valor da taxa de um cadastro: o que valia quando a pessoa se cadastrou (cadastros antigos, sem valor salvo, usam a taxa atual)
-const taxaDe = (c: { tipo: string; taxa_valor?: number | null }) => c.tipo === "normal" ? (c.taxa_valor ?? TAXA) : 0;
+const isoDia = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+const fmtData = (iso: string) => iso.slice(8, 10) + "/" + iso.slice(5, 7) + "/" + iso.slice(0, 4);
+const horaBahia = (iso: string) => new Date(iso).toLocaleTimeString("pt-BR", { timeZone: "America/Bahia", hour: "2-digit", minute: "2-digit" });
+const diaDaSemana = (iso: string) => new Date(iso + "T12:00:00Z").getUTCDay();
+const slugify = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 30);
+function gerarToken(tamanho = 8): string {
+  const arr = new Uint8Array(tamanho);
+  crypto.getRandomValues(arr);
+  return Array.from(arr).map((b) => ALFABETO[b % ALFABETO.length]).join("");
+}
 
 const ERRO_TEL = "Telefone inválido. Digite DDD + número completo, ex.: 73 99999-9999 (sem o 55).";
 function normTel(v: unknown): string | null {
@@ -108,7 +87,6 @@ function normTel(v: unknown): string | null {
   if (d.length === 10 && /[2-5]/.test(d[2])) return d;
   return null;
 }
-// CPF com dígitos verificadores; RG = 5 a 14 caracteres (números e letras)
 function cpfValido(c: string): boolean {
   if (!/^\d{11}$/.test(c) || /^(\d)\1{10}$/.test(c)) return false;
   const dv = (n: number) => { let s = 0; for (let i = 0; i < n; i++) s += Number(c[i]) * (n + 1 - i); const r = (s * 10) % 11; return r === 10 ? 0 : r; };
@@ -121,193 +99,367 @@ function normDoc(v: unknown): { cpf?: string; rg?: string } | null {
   if (/^[A-Z0-9]{5,14}$/.test(bruto) && /\d/.test(bruto)) return { rg: bruto };
   return null;
 }
-function gerarToken(tamanho = 8): string {
-  const arr = new Uint8Array(tamanho);
-  crypto.getRandomValues(arr);
-  return Array.from(arr).map((b) => ALFABETO[b % ALFABETO.length]).join("");
-}
-function fmtData(iso: string): string { return iso.slice(8, 10) + "/" + iso.slice(5, 7) + "/" + iso.slice(0, 4); }
+const pessoaPorDoc = (doc: { cpf?: string; rg?: string }) =>
+  (doc.cpf ? db.from("lu_pessoas").select("*").eq("cpf", doc.cpf) : db.from("lu_pessoas").select("*").eq("rg", doc.rg!)).maybeSingle();
 
-// ------------------------------------------------------- semana do Luau ---
-// Luau "da vez": a sexta cuja semana ainda não fechou. A semana vai de sábado 3h30 até o sábado seguinte 3h30.
-function luauAtual(): string {
-  const t = new Date(Date.now() - FUSO_MS); // relógio da Bahia lido como UTC
-  const dow = t.getUTCDay();
-  const d = new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth(), t.getUTCDate()));
-  if (dow === 6 && t.getUTCHours() * 60 + t.getUTCMinutes() < FECHA_MIN) { d.setUTCDate(d.getUTCDate() - 1); return isoDia(d); }
-  d.setUTCDate(d.getUTCDate() + ((5 - dow + 7) % 7));
-  return isoDia(d);
+// ------------------------------------------------- eventos e logins (cache) ---
+// A configuração muda pouco: fica 10 s na memória da função (menos idas ao banco = telas mais rápidas).
+let cacheEventos: { lista: Evento[]; em: number } | null = null;
+let cacheLogins: { lista: Login[]; em: number } | null = null;
+async function eventos(forcar = false): Promise<Evento[]> {
+  if (!forcar && cacheEventos && Date.now() - cacheEventos.em < 10e3) return cacheEventos.lista;
+  const { data } = await db.from("ct_eventos").select("*").order("ordem").order("criado_em");
+  cacheEventos = { lista: (data || []) as Evento[], em: Date.now() };
+  return cacheEventos.lista;
 }
-// Sábado depois do Luau, na hora dada (Bahia) → instante em UTC
-function sabadoAs(luau: string, hora: number, minuto = 0): string {
-  const d = new Date(luau + "T00:00:00Z");
-  d.setUTCDate(d.getUTCDate() + 1);
-  d.setUTCHours(hora, minuto);
-  return new Date(d.getTime() + FUSO_MS).toISOString();
+async function logins(forcar = false): Promise<Login[]> {
+  if (!forcar && cacheLogins && Date.now() - cacheLogins.em < 10e3) return cacheLogins.lista;
+  const { data } = await db.from("ct_logins").select("*");
+  cacheLogins = { lista: (data || []) as Login[], em: Date.now() };
+  return cacheLogins.lista;
 }
-// 09/12/2026: o Luau encerra sábado 3:30 — todos os links vencem nessa hora e a semana seguinte abre
-const expiraHugo = (luau: string) => sabadoAs(luau, 3, 30);
-const expiraPalco = (luau: string) => sabadoAs(luau, 3, 30);
-
-async function garantirLuau(data: string): Promise<Luau> {
-  const { data: l } = await db.from("lu_luaus").select("*").eq("data", data).maybeSingle();
-  if (l) return l as Luau;
-  const { data: novo } = await db.from("lu_luaus").insert({ data }).select("*").single();
-  if (novo) return novo as Luau;
-  const { data: de } = await db.from("lu_luaus").select("*").eq("data", data).single();
-  return de as Luau;
+const limparCache = () => { cacheEventos = null; cacheLogins = null; cacheEd.clear(); };
+const tipoDe = (ev: Evento, codigo: string): Tipo => ev.tipos.find((t) => t.codigo === codigo) || { codigo, nome: codigo, cor: "areia", taxa: 0, so_open_bar: false };
+function nomeDe(ev: Evento, codigo: string | null): string {
+  if (!codigo) return "";
+  if (codigo === "casa") return "Diretoria";
+  if (codigo === "publico") return "Convidado";
+  if (codigo === "sistema") return "Sistema";
+  return ev.usuarios.find((u) => u.codigo === codigo)?.nome || codigo;
 }
 
-// Fecha um Luau: aguardando → não compareceu; todos da lista → INATIVO; links não usados → expirados (ficam com expira_em no passado)
-async function fecharLuau(l: Luau, por: string) {
-  const { data: cads } = await db.from("lu_cadastros").select("id,pessoa_id,status").eq("luau_id", l.id);
-  const lista = (cads || []) as { id: string; pessoa_id: string; status: string }[];
+// ------------------------------------------------------------- horários ---
+const hm = (s: string) => { const [h, m] = s.split(":").map(Number); return h * 60 + m; };
+// Dia (AAAA-MM-DD) + hora da Bahia (+ dias) → instante em ms UTC
+const instante = (dia: string, hora: string, somaDias = 0) => Date.parse(dia + "T00:00:00Z") + somaDias * 864e5 + hm(hora) * 60e3 + FUSO_MS;
+const fechamentoMs = (ev: Evento, data: string) => instante(data, ev.fecha_hora, ev.fecha_dias);
+const inicioMs = (ev: Evento, data: string) => instante(data, ev.hora_inicio);
+// Fim do open bar: horário menor que o início do evento conta como madrugada do dia seguinte
+function fimTaxaMs(ev: Evento, data: string): number | null {
+  if (!ev.open_bar || !ev.open_bar_ate) return null;
+  return instante(data, ev.open_bar_ate, hm(ev.open_bar_ate) < hm(ev.hora_inicio) ? 1 : 0);
+}
+// Taxa deste tipo ainda é cobrada agora?
+function cobraAgora(ev: Evento, t: Tipo, data: string): boolean {
+  if (!t.so_open_bar) return true;
+  const fim = fimTaxaMs(ev, data);
+  return fim === null || Date.now() < fim;
+}
+// Edição "da vez": evento semanal = a ocorrência mais recente do dia da semana, ou a próxima se essa já encerrou
+function edicaoAtual(ev: Evento): string {
+  if (ev.frequencia === "unica") return ev.data!;
+  const t = new Date(Date.now() - FUSO_MS);
+  const hoje = Date.UTC(t.getUTCFullYear(), t.getUTCMonth(), t.getUTCDate());
+  const volta = (t.getUTCDay() - (ev.dia_semana ?? 5) + 7) % 7;
+  let d = isoDia(hoje - volta * 864e5);
+  if (Date.now() >= fechamentoMs(ev, d)) d = isoDia(Date.parse(d + "T00:00:00Z") + 7 * 864e5);
+  return d;
+}
+const encerrado = (ev: Evento, data: string) => Date.now() >= fechamentoMs(ev, data);
+const acontecendo = (ev: Evento, data: string) => ev.status === "ativo" && Date.now() >= inicioMs(ev, data) && !encerrado(ev, data);
+
+// Resumo do evento para as telas
+function evInfo(ev: Evento, data: string) {
+  const fim = fimTaxaMs(ev, data);
+  return {
+    slug: ev.slug, nome: ev.nome, status: ev.status, frequencia: ev.frequencia, acontecendo: acontecendo(ev, data),
+    encerrado: ev.frequencia === "unica" && encerrado(ev, data),
+    edicao: data, edicao_fmt: fmtData(data), dia: DIAS_CURTO[diaDaSemana(data)], dia_longo: DIAS[diaDaSemana(data)],
+    inicio: ev.hora_inicio, fecha_em: new Date(fechamentoMs(ev, data)).toISOString(),
+    fim_taxa: fim ? new Date(fim).toISOString() : null, taxa_ate: ev.open_bar ? ev.open_bar_ate : null,
+    qr_prefixo: ev.qr_prefixo,
+    tipos: ev.tipos.map((t) => ({ codigo: t.codigo, nome: t.nome, cor: t.cor, taxa: t.taxa, so_open_bar: t.so_open_bar, beneficio: t.beneficio || "" })),
+    usuarios: ev.usuarios.map((u) => ({ codigo: u.codigo, nome: u.nome })),
+  };
+}
+
+// ------------------------------------------------------------- edições ---
+const cacheEd = new Map<string, { ed: Edicao; ate: number }>();
+async function garantirEdicao(ev: Evento, data: string): Promise<Edicao> {
+  const busca = () => db.from("lu_luaus").select("*").eq("evento_id", ev.id).eq("data", data).maybeSingle();
+  const { data: l } = await busca();
+  if (l) return l as Edicao;
+  const { data: novo } = await db.from("lu_luaus").insert({ evento_id: ev.id, data }).select("*").single();
+  if (novo) return novo as Edicao;
+  return (await busca()).data as Edicao;
+}
+// Encerra uma edição: aguardando → não compareceu
+async function fecharEdicao(ev: Evento, l: Edicao, por: string) {
+  const { data: cads } = await db.from("lu_cadastros").select("id,status").eq("luau_id", l.id);
+  const lista = (cads || []) as { id: string; status: string }[];
   const faltaram = lista.filter((c) => c.status === "aguardando").map((c) => c.id);
   if (faltaram.length) await db.from("lu_cadastros").update({ status: "nao_compareceu" }).in("id", faltaram);
-  const pessoas = Array.from(new Set(lista.filter((c) => c.status !== "removido").map((c) => c.pessoa_id)));
-  if (pessoas.length) await db.from("lu_pessoas").update({ status: "inativo", atualizado_em: new Date().toISOString() }).in("id", pessoas);
-  await db.from("lu_luaus").update({ status: "fechado", fechado_em: new Date().toISOString(), fechado_por: por }).eq("id", l.id);
-  await db.from("lu_log").insert({ perfil: por, acao: "fechar_luau", detalhes: { luau: l.data, presentes: lista.filter((c) => c.status === "presente").length, nao_compareceu: faltaram.length } });
+  await db.from("lu_luaus").update({ status: "fechado", fechado_em: new Date().toISOString(), fechado_por: por }).eq("id", l.id).eq("status", "aberto");
+  await db.from("lu_log").insert({ evento_id: ev.id, perfil: por, acao: "fechar_luau", detalhes: { luau: l.data, presentes: lista.filter((c) => c.status === "presente").length, nao_compareceu: faltaram.length } });
+  cacheEd.delete(ev.id);
+}
+// Manutenção "por demanda" (com 30 s de memória): encerra edições vencidas e garante a da vez
+async function edicaoDe(ev: Evento): Promise<Edicao> {
+  const data = edicaoAtual(ev);
+  const c = cacheEd.get(ev.id);
+  if (c && c.ed.data === data && Date.now() < c.ate && !(ev.frequencia === "unica" && encerrado(ev, data))) return c.ed;
+  const { data: abertos } = await db.from("lu_luaus").select("*").eq("evento_id", ev.id).eq("status", "aberto");
+  for (const l of (abertos || []) as Edicao[]) if (encerrado(ev, l.data)) await fecharEdicao(ev, l, "sistema");
+  const ed = await garantirEdicao(ev, data);
+  if (ev.frequencia === "unica" && encerrado(ev, data) && ev.status === "ativo") {
+    await db.from("ct_eventos").update({ status: "inativo", atualizado_em: new Date().toISOString() }).eq("id", ev.id);
+    await db.from("lu_log").insert({ evento_id: ev.id, perfil: "sistema", acao: "evento_encerrado", detalhes: { data } });
+    ev.status = "inativo";
+    cacheEventos = null;
+  }
+  cacheEd.set(ev.id, { ed, ate: Date.now() + 30e3 });
+  return ed;
+}
+// Motivo para não aceitar nada novo (link, cadastro, liberação) nesta edição
+function bloqueio(ev: Evento, ed: Edicao): string | null {
+  if (ev.status !== "ativo") return ev.nome + " não está ativo no momento.";
+  if (ed.status !== "aberto") return ev.frequencia === "unica" ? ev.nome + " já foi encerrado." : "A lista de " + fmtData(ed.data) + " já foi fechada. A próxima abre depois do encerramento.";
+  return null;
 }
 
-// Manutenção "por demanda": roda no começo de toda chamada. Fecha Luaus passados e garante o da vez.
-async function tick(): Promise<Luau> {
-  const atual = luauAtual();
-  const { data: abertos } = await db.from("lu_luaus").select("*").eq("status", "aberto").lt("data", atual);
-  for (const l of (abertos || []) as Luau[]) await fecharLuau(l, "sistema");
-  return garantirLuau(atual);
+// ---------------------------------------------------------------- login ---
+const confere = async (l: Login, pin: string) => !!l.pin_hash && (await sha256(l.prefixo + pin)) === l.pin_hash;
+const quemCasa = (codigo: string, nome: string): Quem => ({ codigo, nome, casa: true, abas: [], lista: "completa", portaria: true, admin: true });
+async function autenticar(req: Request, ev: Evento): Promise<Quem | null> {
+  const codigo = req.headers.get("x-usuario") || req.headers.get("x-perfil") || "";
+  const pin = req.headers.get("x-pin") || "";
+  if (!codigo || !pin) return null;
+  const todos = await logins();
+  if (codigo === "casa") {
+    for (const l of todos.filter((x) => x.casa)) {
+      if (await confere(l, pin)) {
+        // Se a diretoria tem usuário neste evento, age com ele (ex.: "admin" no Luau)
+        const u = ev.usuarios.find((x) => x.login_id === l.id);
+        return quemCasa(u ? u.codigo : "casa", u ? u.nome : "Diretoria");
+      }
+    }
+    await espera(400);
+    return null;
+  }
+  const u = ev.usuarios.find((x) => x.codigo === codigo);
+  const l = u && todos.find((x) => x.id === u.login_id);
+  if (!u || !l || !(await confere(l, pin))) { await espera(400); return null; }
+  if (l.casa) return quemCasa(u.codigo, u.nome);
+  return { codigo: u.codigo, nome: u.nome, casa: false, abas: u.abas || [], lista: u.lista || "nao", portaria: !!u.portaria, admin: !!u.admin };
+}
+async function pinCompras(v: unknown): Promise<string | null> {
+  const h = await getConfig("admin_pin");
+  if (!h) return "O PIN do setor de compras ainda não foi criado.";
+  if ((await sha256(String(v || ""))) !== h) { await espera(400); return "PIN do setor de compras incorreto."; }
+  return null;
+}
+// PIN repetido em outro login?
+async function pinEmUso(pin: string, exceto: string | null): Promise<string | null> {
+  for (const l of await logins(true)) if (l.id !== exceto && (await confere(l, pin))) return l.nome;
+  return null;
 }
 
+// --------------------------------------------------------- links e textos ---
 function statusLink(l: Link): string {
   if (l.usado_em) return "usado";
   if (Date.parse(l.expira_em) < Date.now()) return "expirado";
   return "enviado";
 }
-async function cotaPalco(): Promise<number> {
-  const v = Number(await getConfig("lu_cota_palco"));
-  return Number.isInteger(v) && v > 0 ? v : COTA_PADRAO;
+function beneficioMsg(t: Tipo): string {
+  if (t.taxa > 0) return "entrada pagando só R$ " + t.taxa + " de *" + t.nome.toLowerCase() + "* (na portaria)";
+  return "entrada 100% gratuita" + (t.beneficio ? ", com " + t.beneficio : "");
 }
-// Cota dos colaboradores do palco (links com taxa de serviço)
-async function cotaColab(): Promise<number> {
-  const bruto = await getConfig("lu_cota_colab");
-  const v = Number(bruto);
-  return bruto !== null && Number.isInteger(v) && v >= 0 ? v : COTA_COLAB_PADRAO;
+function beneficioIngresso(t: Tipo, taxa: number): string {
+  if (taxa > 0) return "Pague R$ " + taxa + " de " + t.nome.toLowerCase() + " na portaria";
+  return "Entrada 100% gratuita" + (t.beneficio ? " · " + t.beneficio : "");
 }
-// Aba do palco: "sorteio" (Vip Premium) ou "colab" (Taxa de serviço). Cada aba tem a sua cota.
-const ABA_TIPO: Record<string, string> = { sorteio: "premium", colab: "normal" };
-
-async function autenticar(req: Request): Promise<string | null> {
-  const perfil = req.headers.get("x-perfil") || "";
-  const pin = req.headers.get("x-pin") || "";
-  if (!PERFIS[perfil] || !pin) return null;
-  const hash = await getConfig("lu_pin_" + perfil);
-  if (!hash) return null;
-  if ((await hashPerfil(perfil, pin)) !== hash) { await espera(400); return null; }
-  return perfil;
+// Mensagem pronta do WhatsApp; "{link}" a tela troca pelo endereço do cadastro
+function mensagem(ev: Evento, data: string, t: Tipo, aba: Aba | null): string {
+  const chamada = (aba && aba.mensagem) || "Você ganhou uma cortesia *" + t.nome + "*";
+  return `${chamada} para o ${ev.nome} de ${DIAS[diaDaSemana(data)]}, ${fmtData(data)} — ${beneficioMsg(t)}.\n\nFaça seu cadastro neste link (vale uma vez só):\n{link}\n\nDepois do cadastro, o seu ingresso com QR Code aparece na tela (dá para salvar na galeria ou em PDF) e fica neste mesmo link. Na portaria, apresente o QR e o documento que você usar no cadastro.`;
 }
-
-function docDe(p: Pessoa) { return p.cpf ? { tipo: "CPF", numero: p.cpf } : { tipo: "RG", numero: p.rg! }; }
-function publico(p: Pessoa) {
-  return { id: p.id, nome: p.nome, telefone: p.telefone, nascimento: p.nascimento, cpf: p.cpf, rg: p.rg, documento: docDe(p), status: p.status };
+const abaDe = (ev: Evento, l: { origem: string; aba: string | null }) => l.aba ? ev.usuarios.find((u) => u.codigo === l.origem)?.abas?.find((a) => a.id === l.aba) || null : null;
+function linkSaida(l: Link, ev: Evento, data: string) {
+  const t = tipoDe(ev, l.tipo);
+  const aba = abaDe(ev, l);
+  return {
+    id: l.id, token: l.token, origem: l.origem, origem_nome: nomeDe(ev, l.origem), aba: l.aba, aba_nome: aba ? aba.rotulo : null,
+    tipo: l.tipo, tipo_nome: t.nome, cor: t.cor, taxa: t.taxa, telefone: l.telefone_destino, nota: l.nota, via_qr: !!l.via_qr,
+    gerado_por: l.gerado_por, gerado_por_nome: nomeDe(ev, l.gerado_por), criado_em: l.criado_em, expira_em: l.expira_em, usado_em: l.usado_em,
+    status: statusLink(l), luau: data, mensagem: mensagem(ev, data, t, aba),
+  };
 }
-
-// Gera um link e devolve o que a tela precisa para montar a mensagem do WhatsApp (ou o QR Code)
-async function gerarLink(luau: Luau, origem: string, tipo: string, telefone: string | null, perfil: string, nota: string | null, via_qr = false) {
-  const expira_em = origem === "palco" ? expiraPalco(luau.data) : expiraHugo(luau.data);
+async function gerarLink(ev: Evento, ed: Edicao, origem: string, aba: string | null, tipo: string, telefone: string | null, quem: string, nota: string | null, via_qr: boolean) {
+  const expira_em = new Date(fechamentoMs(ev, ed.data)).toISOString();
   for (let i = 0; i < 5; i++) {
-    const { data, error } = await db.from("lu_links").insert({ token: gerarToken(), luau_id: luau.id, origem, tipo, telefone_destino: telefone, nota, gerado_por: perfil, expira_em, via_qr }).select("*").single();
+    const { data, error } = await db.from("lu_links").insert({ token: gerarToken(), luau_id: ed.id, evento_id: ev.id, origem, aba, tipo, telefone_destino: telefone, nota, gerado_por: quem, expira_em, via_qr }).select("*").single();
     if (!error && data) return data as Link;
     if (error && error.code !== "23505") break;
   }
   return null;
 }
-function linkSaida(l: Link, luau: Luau) {
-  return { id: l.id, token: l.token, origem: l.origem, tipo: l.tipo, tipo_nome: TIPOS[l.tipo], taxa: l.tipo === "normal" ? TAXA : 0, taxa_ate: TAXA_ATE, telefone: l.telefone_destino, nota: l.nota, via_qr: !!l.via_qr, gerado_por: l.gerado_por, criado_em: l.criado_em, expira_em: l.expira_em, usado_em: l.usado_em, status: statusLink(l), luau: luau.data };
-}
-async function linksDoLuau(luau: Luau, origem?: string) {
-  let q = db.from("lu_links").select("*").eq("luau_id", luau.id).order("criado_em", { ascending: false });
-  if (origem) q = q.eq("origem", origem);
-  const { data } = await q;
-  return ((data || []) as Link[]).map((l) => linkSaida(l, luau));
-}
-// Telefone e QR são excludentes: link de QR não tem número de destino
 function lerTelefone(body: Record<string, unknown>): { telefone: string | null; erro?: string } {
   if (body.qr) return { telefone: null };
-  const tem = String(body.telefone || "").replace(/\D/g, "");
-  if (!tem) return { telefone: null };
+  if (!String(body.telefone || "").replace(/\D/g, "")) return { telefone: null };
   const t = normTel(body.telefone);
   return t ? { telefone: t } : { telefone: null, erro: ERRO_TEL };
 }
+async function telefoneRepetido(ed: Edicao, telefone: string | null): Promise<boolean> {
+  if (!telefone) return false;
+  const { data } = await db.from("lu_links").select("id").eq("luau_id", ed.id).eq("telefone_destino", telefone).is("usado_em", null).gt("expira_em", new Date().toISOString()).limit(1);
+  return !!(data && data.length);
+}
 
-// Lista de um Luau com os dados da pessoa (portaria, painel, exportação)
-async function listaDoLuau(luau: Luau, comRemovidos = false) {
-  const { data: cads } = await db.from("lu_cadastros").select("*").eq("luau_id", luau.id).order("criado_em");
+// ---------------------------------------------------------------- listas ---
+const docDe = (p: Pessoa) => p.cpf ? { tipo: "CPF", numero: p.cpf } : { tipo: "RG", numero: p.rg! };
+const taxaDe = (ev: Evento, c: { tipo: string; taxa_valor?: number | null }) => c.taxa_valor ?? tipoDe(ev, c.tipo).taxa;
+async function listaDe(ev: Evento, ed: Edicao, comRemovidos = false) {
+  const { data: cads } = await db.from("lu_cadastros").select("*").eq("luau_id", ed.id).order("criado_em");
   const lista = ((cads || []) as Cadastro[]).filter((c) => comRemovidos || c.status !== "removido");
   const ids = Array.from(new Set(lista.map((c) => c.pessoa_id)));
   const { data: pes } = ids.length ? await db.from("lu_pessoas").select("*").in("id", ids) : { data: [] };
   const porId = new Map<string, Pessoa>();
   for (const p of (pes || []) as Pessoa[]) porId.set(p.id, p);
   return lista.map((c) => {
-    const p = porId.get(c.pessoa_id);
+    const p = porId.get(c.pessoa_id), t = tipoDe(ev, c.tipo);
     return {
-      id: c.id, luau: luau.data, pessoa_id: c.pessoa_id,
+      id: c.id, luau: ed.data, pessoa_id: c.pessoa_id,
       nome: p ? p.nome : "(excluído)", nome_busca: p ? p.nome_busca : "", telefone: p ? p.telefone : c.telefone_informado, nascimento: p ? p.nascimento : null,
       documento: p ? docDe(p) : null,
-      origem: c.origem, tipo: c.tipo, tipo_nome: TIPOS[c.tipo], taxa: taxaDe(c),
+      origem: c.origem, origem_nome: nomeDe(ev, c.origem), tipo: c.tipo, tipo_nome: t.nome, cor: t.cor, taxa: taxaDe(ev, c), so_open_bar: t.so_open_bar,
       observacao: c.observacao, telefone_divergente: c.telefone_divergente, telefone_informado: c.telefone_informado,
-      status: c.status, liberado_em: c.liberado_em, liberado_por: c.liberado_por, taxa_recebida: c.taxa_recebida,
+      status: c.status, liberado_em: c.liberado_em, liberado_por: c.liberado_por, liberado_por_nome: nomeDe(ev, c.liberado_por), taxa_recebida: c.taxa_recebida,
       desfeito_em: c.desfeito_em, desfeito_por: c.desfeito_por, criado_em: c.criado_em,
     };
   }).sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
 }
-function resumoLista(lista: Awaited<ReturnType<typeof listaDoLuau>>) {
+type ItemLista = Awaited<ReturnType<typeof listaDe>>[number];
+function resumoLista(ev: Evento, lista: ItemLista[]) {
   const ativos = lista.filter((c) => c.status !== "removido");
   const presentes = ativos.filter((c) => c.status === "presente");
-  const soma = (xs: { taxa: number }[]) => xs.reduce((s, c) => s + c.taxa, 0);
+  const por_tipo: Record<string, { nome: string; cor: string; total: number; presentes: number }> = {};
+  for (const t of ev.tipos) por_tipo[t.codigo] = { nome: t.nome, cor: t.cor, total: 0, presentes: 0 };
+  for (const c of ativos) {
+    if (!por_tipo[c.tipo]) por_tipo[c.tipo] = { nome: c.tipo_nome, cor: c.cor, total: 0, presentes: 0 };
+    por_tipo[c.tipo].total++;
+    if (c.status === "presente") por_tipo[c.tipo].presentes++;
+  }
+  const por_origem: Record<string, { nome: string; total: number }> = {};
+  for (const c of ativos) { por_origem[c.origem] = por_origem[c.origem] || { nome: c.origem_nome, total: 0 }; por_origem[c.origem].total++; }
+  const pagantes = presentes.filter((c) => c.taxa > 0);
   return {
     total: ativos.length,
     aguardando: ativos.filter((c) => c.status === "aguardando").length,
     presentes: presentes.length,
     nao_compareceu: ativos.filter((c) => c.status === "nao_compareceu").length,
-    premium: ativos.filter((c) => c.tipo === "premium").length,
-    normal: ativos.filter((c) => c.tipo === "normal").length,
-    camarote: ativos.filter((c) => c.tipo === "camarote").length,
-    presentes_premium: presentes.filter((c) => c.tipo === "premium").length,
-    presentes_normal: presentes.filter((c) => c.tipo === "normal").length,
-    presentes_camarote: presentes.filter((c) => c.tipo === "camarote").length,
-    taxa_esperada: soma(presentes.filter((c) => c.tipo === "normal")),
-    taxa_recebida: soma(presentes.filter((c) => c.tipo === "normal" && c.taxa_recebida)),
-    por_origem: { palco: ativos.filter((c) => c.origem === "palco").length, hugo: ativos.filter((c) => c.origem === "hugo").length, admin: ativos.filter((c) => c.origem === "admin").length },
+    por_tipo, por_origem,
+    taxa_esperada: pagantes.reduce((s, c) => s + c.taxa, 0),
+    taxa_recebida: pagantes.filter((c) => c.taxa_recebida).reduce((s, c) => s + c.taxa, 0),
+    pagaram: pagantes.filter((c) => c.taxa_recebida).length,
     divergentes: ativos.filter((c) => c.telefone_divergente).length,
   };
 }
-
-async function log(perfil: string, acao: string, detalhes: Record<string, unknown>) {
-  await db.from("lu_log").insert({ perfil, acao, detalhes });
-}
+const log = (ev: Evento | null, perfil: string, acao: string, detalhes: Record<string, unknown>) =>
+  db.from("lu_log").insert({ evento_id: ev ? ev.id : null, perfil, acao, detalhes });
 
 // ------------------------------------------------------------- ingresso ---
-// Cada cadastro tem um código de entrada (16 caracteres) que vai no QR do ingresso como "LUAU-TOA:<código>".
-// Só a tela da portaria (com PIN) transforma o código em liberação.
 const novoCodigoEntrada = () => gerarToken(16);
-function ingressoDe(c: { tipo: string; taxa_valor?: number | null; entrada_token: string | null; status: string }, p: Pessoa, luau: Luau) {
-  return { codigo: c.entrada_token, nome: p.nome, tipo: c.tipo, tipo_nome: TIPOS[c.tipo], taxa: taxaDe(c), taxa_ate: TAXA_ATE, luau: luau.data, luau_fmt: fmtData(luau.data), documento: docDe(p), status: c.status };
+function ingressoDe(ev: Evento, c: Cadastro, p: Pessoa, data: string) {
+  const t = tipoDe(ev, c.tipo), taxa = taxaDe(ev, c);
+  return {
+    codigo: c.entrada_token, qr: ev.qr_prefixo + ":" + c.entrada_token, evento: ev.nome, slug: ev.slug,
+    nome: p.nome, tipo: c.tipo, tipo_nome: t.nome, cor: t.cor, taxa, beneficio: beneficioIngresso(t, taxa),
+    luau: data, luau_fmt: fmtData(data), dia: DIAS_CURTO[diaDaSemana(data)], dia_longo: DIAS[diaDaSemana(data)],
+    documento: docDe(p), status: c.status,
+  };
 }
-// Ingresso de um cadastro, só se for do Luau da vez e ainda valer (aguardando ou já entrou)
-async function ingressoDoCadastro(cadastroId: string, luau: Luau) {
+// Ingresso de um cadastro, só se a edição ainda está aberta e o cadastro vale (aguardando ou já entrou)
+async function ingressoDoCadastro(cadastroId: string) {
   const { data: c } = await db.from("lu_cadastros").select("*").eq("id", cadastroId).maybeSingle();
   if (!c) return null;
-  const cc = c as Cadastro & { entrada_token: string | null };
-  if (cc.luau_id !== luau.id || !["aguardando", "presente"].includes(cc.status)) return null;
+  const cc = c as Cadastro;
+  if (!["aguardando", "presente"].includes(cc.status)) return null;
+  const ev = (await eventos()).find((e) => e.id === cc.evento_id);
+  if (!ev) return null;
+  const ed = await edicaoDe(ev);
+  if (ed.id !== cc.luau_id || ed.status !== "aberto") return null;
   if (!cc.entrada_token) {
-    const codigo = novoCodigoEntrada();
-    await db.from("lu_cadastros").update({ entrada_token: codigo }).eq("id", cc.id).is("entrada_token", null);
-    cc.entrada_token = codigo;
+    cc.entrada_token = novoCodigoEntrada();
+    await db.from("lu_cadastros").update({ entrada_token: cc.entrada_token }).eq("id", cc.id).is("entrada_token", null);
   }
   const { data: p } = await db.from("lu_pessoas").select("*").eq("id", cc.pessoa_id).maybeSingle();
-  return p ? ingressoDe(cc, p as Pessoa, luau) : null;
+  return p ? ingressoDe(ev, cc, p as Pessoa, ed.data) : null;
 }
-const horaBahia = (iso: string) => new Date(iso).toLocaleTimeString("pt-BR", { timeZone: "America/Bahia", hour: "2-digit", minute: "2-digit" });
+
+// ------------------------------------------------------ validação do editor ---
+// Recebe o evento inteiro do editor e devolve a linha pronta para salvar (ou um erro em português)
+async function validarEvento(b: Record<string, any>, atual: Evento | null): Promise<{ erro?: string; linha?: Record<string, unknown>; pins?: { codigo: string; pin: string }[] }> {
+  const e = b.evento || {};
+  const nome = limpa(e.nome, 60);
+  if (nome.length < 2) return { erro: "Dê um nome ao evento." };
+  const status = e.status === "inativo" ? "inativo" : "ativo";
+  const frequencia = e.frequencia === "unica" ? "unica" : "semanal";
+  const dia_semana = frequencia === "semanal" ? Number(e.dia_semana) : null;
+  if (frequencia === "semanal" && !(Number.isInteger(dia_semana) && dia_semana! >= 0 && dia_semana! <= 6)) return { erro: "Escolha o dia da semana do evento." };
+  const data = frequencia === "unica" ? String(e.data || "") : null;
+  if (frequencia === "unica" && !dataOk(data)) return { erro: "Escolha a data do evento." };
+  if (!horaOk(e.hora_inicio)) return { erro: "Horário de início inválido (use HH:MM)." };
+  if (!horaOk(e.fecha_hora)) return { erro: "Horário de encerramento inválido (use HH:MM)." };
+  const fecha_dias = Number(e.fecha_dias);
+  if (!(Number.isInteger(fecha_dias) && fecha_dias >= 0 && fecha_dias <= 6)) return { erro: "Encerramento inválido." };
+  if (fecha_dias * 1440 + hm(e.fecha_hora) <= hm(e.hora_inicio)) return { erro: "O encerramento precisa ser depois do início do evento." };
+  const open_bar = !!e.open_bar;
+  if (open_bar && !horaOk(e.open_bar_ate)) return { erro: "Diga até que horas vai o open bar (HH:MM)." };
+
+  const tiposIn = Array.isArray(b.tipos) ? b.tipos : [];
+  if (!tiposIn.length || tiposIn.length > 12) return { erro: "Crie de 1 a 12 tipos de cortesia." };
+  const tipos: Tipo[] = [];
+  for (const t of tiposIn) {
+    const tn = limpa(t.nome, 40);
+    if (tn.length < 2) return { erro: "Todo tipo de cortesia precisa de nome." };
+    let codigo = String(t.codigo || "").trim() || slugify(tn).replace(/-/g, "_").slice(0, 20) || "tipo";
+    if (!/^[a-z0-9_]{1,20}$/.test(codigo)) return { erro: "Código de tipo inválido: " + codigo };
+    while (tipos.some((x) => x.codigo === codigo)) codigo = codigo.slice(0, 17) + "_" + gerarToken(2).toLowerCase();
+    const taxa = Number(t.taxa || 0);
+    if (!(Number.isInteger(taxa) && taxa >= 0 && taxa <= 9999)) return { erro: "Taxa inválida no tipo " + tn + " (use reais inteiros)." };
+    tipos.push({ codigo, nome: tn, cor: CORES.includes(t.cor) ? t.cor : "areia", taxa, so_open_bar: taxa > 0 && open_bar && !!t.so_open_bar, beneficio: limpa(t.beneficio, 60) });
+  }
+
+  const usIn = Array.isArray(b.usuarios) ? b.usuarios : [];
+  if (!usIn.length || usIn.length > 20) return { erro: "Crie de 1 a 20 usuários." };
+  const todosLogins = await logins(true);
+  const usuarios: Usuario[] = [];
+  const pins: { codigo: string; pin: string }[] = [];
+  for (const u of usIn) {
+    const un = limpa(u.nome, 40);
+    if (un.length < 2) return { erro: "Todo usuário precisa de nome." };
+    let codigo = String(u.codigo || "").trim() || slugify(un).replace(/-/g, "_").slice(0, 20) || "usuario";
+    if (!/^[a-z0-9_]{2,20}$/.test(codigo) || codigo === "casa" || codigo === "publico" || codigo === "sistema") return { erro: "Código de usuário inválido: " + codigo };
+    while (usuarios.some((x) => x.codigo === codigo)) codigo = codigo.slice(0, 17) + "_" + gerarToken(2).toLowerCase();
+    const abas: Aba[] = [];
+    for (const a of Array.isArray(u.abas) ? u.abas : []) {
+      if (!tipos.some((t) => t.codigo === a.tipo)) return { erro: "A aba \"" + limpa(a.rotulo, 30) + "\" de " + un + " usa um tipo que não existe." };
+      const rotulo = limpa(a.rotulo, 30) || tipos.find((t) => t.codigo === a.tipo)!.nome;
+      let id = String(a.id || "").trim() || slugify(rotulo).replace(/-/g, "_").slice(0, 20) || "aba";
+      if (!/^[a-z0-9_]{1,20}$/.test(id)) id = "aba";
+      while (abas.some((x) => x.id === id)) id = id.slice(0, 17) + "_" + gerarToken(2).toLowerCase();
+      const cota = a.cota === null || a.cota === "" || a.cota === undefined ? null : Number(a.cota);
+      if (cota !== null && !(Number.isInteger(cota) && cota >= 0 && cota <= 9999)) return { erro: "Cota inválida na aba " + rotulo + "." };
+      abas.push({ id, rotulo, tipo: a.tipo, cota, pede_obs: !!a.pede_obs, alerta: !!a.alerta, mensagem: limpa(a.mensagem, 200) });
+    }
+    let login_id: string | null = null;
+    const antigo = atual?.usuarios.find((x) => x.codigo === u.codigo) || null;
+    if (u.ligar_login) {
+      if (!todosLogins.some((l) => l.id === u.ligar_login)) return { erro: "Login para ligar não encontrado (" + un + ")." };
+      login_id = String(u.ligar_login);
+    } else if (antigo && antigo.login_id) login_id = antigo.login_id;
+    if (u.pin_novo) {
+      const pin = String(u.pin_novo).trim();
+      if (!/^\d{4,8}$/.test(pin)) return { erro: "O PIN de " + un + " precisa ter de 4 a 8 números." };
+      pins.push({ codigo, pin });
+    }
+    usuarios.push({ codigo, nome: un, login_id, abas, lista: ["nao", "resumida", "completa"].includes(u.lista) ? u.lista : "nao", portaria: !!u.portaria, admin: !!u.admin });
+  }
+  return {
+    pins,
+    linha: { nome, status, frequencia, dia_semana, data, hora_inicio: e.hora_inicio, fecha_dias, fecha_hora: e.fecha_hora, open_bar, open_bar_ate: open_bar ? e.open_bar_ate : null, tipos, usuarios, atualizado_em: new Date().toISOString() },
+  };
+}
 
 // ------------------------------------------------------------------- rotas ---
 Deno.serve(async (req: Request) => {
@@ -317,96 +469,122 @@ Deno.serve(async (req: Request) => {
     if (p === "") p = "/";
     if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
     if (!p.startsWith("/api/")) return json({ erro: "Rota não encontrada." }, 404);
-    const [luau, taxa, ate] = await Promise.all([tick(), taxaNormal(), taxaAte()]);
-    TAXA = taxa;
-    TAXA_ATE = ate;
     const agora = new Date().toISOString();
-    // Depois de um fechamento manual, nada entra nem sai da lista até a próxima semana abrir (sábado 3h30)
-    const FECHADO = luau.status !== "aberto" ? json({ erro: "O Luau de " + fmtData(luau.data) + " já foi fechado. A lista da próxima semana abre sábado às 3h30." }, 400) : null;
+    const body: Record<string, any> = req.method === "POST" ? await req.json().catch(() => ({})) : {};
 
     // ================================================================ públicas ===
-    if (p === "/api/estado" && req.method === "GET") {
-      const [empresa, ...pins] = await Promise.all([getConfig("empresa"), ...Object.keys(PERFIS).map((k) => getConfig("lu_pin_" + k))]);
-      const perfis: Record<string, unknown> = {};
-      Object.keys(PERFIS).forEach((k, i) => perfis[k] = { nome: PERFIS[k], temPin: !!pins[i] });
-      return json({ empresa: empresa || "", luau: luau.data, taxa: TAXA, taxa_ate: TAXA_ATE, perfis });
+    // Entrada do sistema: eventos ativos e seus usuários (para escolher quem vai entrar)
+    if (p === "/api/eventos" && req.method === "GET") {
+      const [lista, ls, empresa] = await Promise.all([eventos(), logins(), getConfig("empresa")]);
+      const casa = ls.find((l) => l.casa);
+      return json({
+        empresa: empresa || "", casa_login: casa ? casa.id : null,
+        eventos: lista.filter((ev) => ev.status === "ativo").map((ev) => {
+          const data = edicaoAtual(ev);
+          return {
+            ...evInfo(ev, data), tipos: undefined,
+            usuarios: ev.usuarios.map((u) => {
+              const l = ls.find((x) => x.id === u.login_id);
+              return { codigo: u.codigo, nome: u.nome, login: u.login_id, tem_pin: !!(l && l.pin_hash), tela: u.admin || (l && l.casa) ? "painel" : u.abas && u.abas.length ? "distribuir" : u.portaria ? "portaria" : "distribuir" };
+            }),
+          };
+        }),
+      });
     }
 
-    // Criar ou trocar o PIN de um perfil. Exige o PIN do setor de compras.
+    // Criar ou trocar o PIN de um usuário (ou da diretoria: usuario "casa"). Exige o PIN do setor de compras.
     if (p === "/api/pin" && req.method === "POST") {
-      const body = await req.json().catch(() => ({}));
-      const perfil = String(body.perfil || "");
-      if (!PERFIS[perfil]) return json({ erro: "Perfil inválido." }, 400);
-      const adminHash = await getConfig("admin_pin");
-      if (!adminHash) return json({ erro: "O PIN do setor de compras ainda não foi criado." }, 400);
-      if ((await sha256(String(body.admin_pin || ""))) !== adminHash) { await espera(400); return json({ erro: "PIN do setor de compras incorreto." }, 401); }
+      const erroCompras = await pinCompras(body.admin_pin);
+      if (erroCompras) return json({ erro: erroCompras }, 401);
       const pin = String(body.pin || "").trim();
       if (!/^\d{4,8}$/.test(pin)) return json({ erro: "O PIN precisa ter de 4 a 8 números." }, 400);
-      for (const outro of Object.keys(PERFIS)) {
-        if (outro === perfil) continue;
-        const h = await getConfig("lu_pin_" + outro);
-        if (h && h === (await hashPerfil(outro, pin))) return json({ erro: "Esse PIN já é o do " + PERFIS[outro] + ". Escolha outro." }, 400);
+      const codigo = String(body.usuario || body.perfil || "");
+      let login: Login | null = null;
+      let ev: Evento | null = null;
+      if (codigo === "casa") login = (await logins(true)).find((l) => l.casa) || null;
+      else {
+        ev = (await eventos(true)).find((e) => e.slug === (req.headers.get("x-evento") || body.evento || "luau")) || null;
+        const u = ev?.usuarios.find((x) => x.codigo === codigo);
+        if (!ev || !u) return json({ erro: "Usuário não encontrado." }, 400);
+        login = (await logins(true)).find((l) => l.id === u.login_id) || null;
+        if (!login) {
+          const { data: novo } = await db.from("ct_logins").insert({ nome: u.nome, prefixo: "toa:" + gerarToken(10) + ":" }).select("*").single();
+          login = novo as Login;
+          u.login_id = login.id;
+          await db.from("ct_eventos").update({ usuarios: ev.usuarios }).eq("id", ev.id);
+        }
       }
-      await db.from("config").upsert({ chave: "lu_pin_" + perfil, valor: await hashPerfil(perfil, pin) }, { onConflict: "chave" });
+      if (!login) return json({ erro: "Login não encontrado." }, 400);
+      const dono = await pinEmUso(pin, login.id);
+      if (dono) return json({ erro: "Esse PIN já é o de " + dono + ". Escolha outro." }, 400);
+      await db.from("ct_logins").update({ pin_hash: await sha256(login.prefixo + pin) }).eq("id", login.id);
+      // Compatibilidade: os PINs do Luau continuam também em config (rede de segurança)
+      if (login.prefixo.startsWith("luau:")) await db.from("config").upsert({ chave: "lu_pin_" + login.prefixo.split(":")[1], valor: await sha256(login.prefixo + pin) }, { onConflict: "chave" });
+      await log(ev, codigo, "trocar_pin", { login: login.nome });
+      limparCache();
       return json({ ok: true });
     }
 
-    // Abrir o link do cadastro
+    // Abrir o link do cadastro (o evento vem do próprio link)
     let mm = p.match(/^\/api\/link\/([A-Za-z0-9]{6,12})$/);
     if (mm && req.method === "GET") {
       const { data: l } = await db.from("lu_links").select("*").eq("token", mm[1].toUpperCase()).maybeSingle();
       if (!l) return json({ erro: "Este link não é válido." }, 404);
       const lk = l as Link;
-      const { data: lu } = await db.from("lu_luaus").select("*").eq("id", lk.luau_id).single();
-      const st = statusLink(lk);
-      const empresa = await getConfig("empresa");
-      // Link já usado: reabrir mostra o ingresso (enquanto valer para o Luau da vez)
-      const ingresso = st === "usado" && lk.cadastro_id ? await ingressoDoCadastro(lk.cadastro_id, luau) : null;
-      return json({ empresa: empresa || "", status: st, origem: lk.origem, tipo: lk.tipo, tipo_nome: TIPOS[lk.tipo], taxa: lk.tipo === "normal" ? TAXA : 0, taxa_ate: TAXA_ATE, luau: (lu as Luau).data, luau_fmt: fmtData((lu as Luau).data), pede_observacao: lk.origem !== "palco", ingresso });
+      const ev = (await eventos()).find((e) => e.id === lk.evento_id);
+      if (!ev) return json({ erro: "Este link não é válido." }, 404);
+      const [{ data: ed }, empresa] = await Promise.all([db.from("lu_luaus").select("*").eq("id", lk.luau_id).single(), getConfig("empresa")]);
+      const data = (ed as Edicao).data, st = statusLink(lk), t = tipoDe(ev, lk.tipo), aba = abaDe(ev, lk);
+      const ingresso = st === "usado" && lk.cadastro_id ? await ingressoDoCadastro(lk.cadastro_id) : null;
+      return json({
+        empresa: empresa || "", status: st, evento: ev.nome, slug: ev.slug, origem: lk.origem, tipo: lk.tipo, tipo_nome: t.nome, cor: t.cor, taxa: t.taxa,
+        beneficio: t.beneficio || "", luau: data, luau_fmt: fmtData(data), dia: DIAS_CURTO[diaDaSemana(data)], dia_longo: DIAS[diaDaSemana(data)],
+        pede_observacao: aba ? !!aba.pede_obs : true, ingresso,
+      });
     }
 
-    // Recuperar o ingresso pelo documento + data de nascimento (para quem não guardou o link ou cadastrou pelo QR do palco)
+    // Recuperar ingressos pelo documento + nascimento (todos os eventos com lista aberta)
     if (p === "/api/ingresso" && req.method === "POST") {
-      const body = await req.json().catch(() => ({}));
-      const NAO_ACHOU = "Não achamos cortesia para esse documento e data de nascimento no Luau de " + fmtData(luau.data) + ".";
+      const NAO_ACHOU = "Não achamos cortesia para esse documento e data de nascimento nos eventos desta semana.";
       const doc = normDoc(body.documento);
       const nascimento = String(body.nascimento || "");
       if (!doc || !dataOk(nascimento)) return json({ erro: "Digite o CPF ou RG e a data de nascimento." }, 400);
-      const q = doc.cpf ? db.from("lu_pessoas").select("*").eq("cpf", doc.cpf) : db.from("lu_pessoas").select("*").eq("rg", doc.rg!);
-      const { data: pes } = await q.maybeSingle();
+      const { data: pes } = await pessoaPorDoc(doc);
       if (!pes || (pes as Pessoa).nascimento !== nascimento) { await espera(400); return json({ erro: NAO_ACHOU }, 404); }
-      const { data: cad } = await db.from("lu_cadastros").select("id").eq("luau_id", luau.id).eq("pessoa_id", (pes as Pessoa).id).in("status", ["aguardando", "presente"]).maybeSingle();
-      const ingresso = cad ? await ingressoDoCadastro((cad as { id: string }).id, luau) : null;
-      if (!ingresso) { await espera(400); return json({ erro: NAO_ACHOU }, 404); }
-      await log("publico", "recuperar_ingresso", { cadastro_id: (cad as { id: string }).id });
-      return json({ ok: true, ingresso });
+      const { data: cads } = await db.from("lu_cadastros").select("id").eq("pessoa_id", (pes as Pessoa).id).in("status", ["aguardando", "presente"]).order("criado_em", { ascending: false }).limit(20);
+      const ingressos = (await Promise.all(((cads || []) as { id: string }[]).map((c) => ingressoDoCadastro(c.id)))).filter((x) => x);
+      if (!ingressos.length) { await espera(400); return json({ erro: NAO_ACHOU }, 404); }
+      await log(null, "publico", "recuperar_ingresso", { pessoa_id: (pes as Pessoa).id, quantos: ingressos.length });
+      return json({ ok: true, ingresso: ingressos[0], ingressos });
     }
 
     // Documento primeiro: se já tem cadastro, devolve os dados para pré-preencher
     mm = p.match(/^\/api\/link\/([A-Za-z0-9]{6,12})\/consultar$/);
     if (mm && req.method === "POST") {
-      const body = await req.json().catch(() => ({}));
       const doc = normDoc(body.documento);
       if (!doc) return json({ erro: "Documento inválido. Digite o CPF (11 números) ou o RG." }, 400);
-      const q = doc.cpf ? db.from("lu_pessoas").select("*").eq("cpf", doc.cpf) : db.from("lu_pessoas").select("*").eq("rg", doc.rg!);
-      const { data: pes } = await q.maybeSingle();
-      if (!pes) return json({ encontrado: false, documento: doc.cpf || doc.rg, tipo_doc: doc.cpf ? "CPF" : "RG" });
+      const { data: pes } = await pessoaPorDoc(doc);
+      const base = { documento: doc.cpf || doc.rg, tipo_doc: doc.cpf ? "CPF" : "RG" };
+      if (!pes) return json({ encontrado: false, ...base });
       const pp = pes as Pessoa;
-      return json({ encontrado: true, documento: doc.cpf || doc.rg, tipo_doc: doc.cpf ? "CPF" : "RG", nome: pp.nome, telefone: pp.telefone, nascimento: pp.nascimento });
+      return json({ encontrado: true, ...base, nome: pp.nome, telefone: pp.telefone, nascimento: pp.nascimento });
     }
 
     // Concluir o cadastro (é aqui que o link vira "usado")
     mm = p.match(/^\/api\/link\/([A-Za-z0-9]{6,12})\/cadastro$/);
     if (mm && req.method === "POST") {
-      const body = await req.json().catch(() => ({}));
-      if (FECHADO) return FECHADO;
       const { data: l } = await db.from("lu_links").select("*").eq("token", mm[1].toUpperCase()).maybeSingle();
       if (!l) return json({ erro: "Este link não é válido." }, 404);
       const lk = l as Link;
+      const ev = (await eventos()).find((e) => e.id === lk.evento_id);
+      if (!ev) return json({ erro: "Este link não é válido." }, 404);
       const st = statusLink(lk);
       if (st === "usado") return json({ erro: "Este link já foi usado." }, 400);
       if (st === "expirado") return json({ erro: "Este link venceu. Peça um novo." }, 400);
-      if (lk.luau_id !== luau.id) return json({ erro: "Este link era de outra semana. Peça um novo." }, 400);
+      const ed = await edicaoDe(ev);
+      const bloq = bloqueio(ev, ed);
+      if (bloq) return json({ erro: bloq }, 400);
+      if (lk.luau_id !== ed.id) return json({ erro: "Este link era de outra data. Peça um novo." }, 400);
       const doc = normDoc(body.documento);
       if (!doc) return json({ erro: "Documento inválido. Digite o CPF (11 números) ou o RG." }, 400);
       const nome = limpa(body.nome);
@@ -414,25 +592,19 @@ Deno.serve(async (req: Request) => {
       const telefone = normTel(body.telefone);
       if (!telefone) return json({ erro: ERRO_TEL }, 400);
       const nascimento = String(body.nascimento || "");
-      if (!dataOk(nascimento) || nascimento >= luau.data || nascimento < "1900-01-01") return json({ erro: "Data de nascimento inválida." }, 400);
+      if (!dataOk(nascimento) || nascimento >= ed.data || nascimento < "1900-01-01") return json({ erro: "Data de nascimento inválida." }, 400);
       const observacao = limpa(body.observacao, 200) || null;
-      if (lk.origem !== "palco" && !observacao) return json({ erro: "Escreva por que você tem acesso ao Vip (ex.: sua profissão ou parceria)." }, 400);
+      const aba = abaDe(ev, lk);
+      if ((aba ? aba.pede_obs : true) && !observacao) return json({ erro: "Escreva por que você tem acesso à cortesia (ex.: sua profissão ou parceria)." }, 400);
 
       // Pessoa: pelo documento; se não achar, por telefone + nascimento (mesma pessoa com o outro documento)
-      let pes: Pessoa | null = null;
-      {
-        const q = doc.cpf ? db.from("lu_pessoas").select("*").eq("cpf", doc.cpf) : db.from("lu_pessoas").select("*").eq("rg", doc.rg!);
-        pes = ((await q.maybeSingle()).data as Pessoa | null) || null;
-      }
+      let pes = ((await pessoaPorDoc(doc)).data as Pessoa | null) || null;
       let juntou = false;
       if (!pes) {
         const { data: igual } = await db.from("lu_pessoas").select("*").eq("telefone", telefone).eq("nascimento", nascimento).limit(1).maybeSingle();
-        if (igual) {
-          const ig = igual as Pessoa;
-          if ((doc.cpf && !ig.cpf) || (doc.rg && !ig.rg)) { pes = ig; juntou = true; }
-        }
+        if (igual) { const ig = igual as Pessoa; if ((doc.cpf && !ig.cpf) || (doc.rg && !ig.rg)) { pes = ig; juntou = true; } }
       }
-      const dadosPessoa = { nome, nome_busca: normBusca(nome), telefone, nascimento, status: "ativo", atualizado_em: agora, ...(doc.cpf ? { cpf: doc.cpf } : {}), ...(doc.rg ? { rg: doc.rg } : {}) };
+      const dadosPessoa = { nome, nome_busca: normBusca(nome), telefone, nascimento, status: "ativo", atualizado_em: agora, ...doc };
       if (pes) {
         const { data: upd, error } = await db.from("lu_pessoas").update(dadosPessoa).eq("id", pes.id).select("*").single();
         if (error || !upd) return json({ erro: "Não consegui atualizar o cadastro. Tente de novo." }, 500);
@@ -442,30 +614,35 @@ Deno.serve(async (req: Request) => {
         if (error || !ins) return json({ erro: error?.code === "23505" ? "Esse documento já está cadastrado." : "Não consegui salvar o cadastro. Tente de novo." }, 500);
         pes = ins as Pessoa;
       }
-      // Já está na lista desta semana?
-      const { data: ja } = await db.from("lu_cadastros").select("id,status,tipo").eq("luau_id", luau.id).eq("pessoa_id", pes.id).maybeSingle();
-      if (ja && ja.status !== "removido") return json({ erro: "Você já está na lista do Luau de " + fmtData(luau.data) + " (" + TIPOS[ja.tipo] + ")." }, 400);
+      const { data: ja } = await db.from("lu_cadastros").select("id,status,tipo").eq("luau_id", ed.id).eq("pessoa_id", pes.id).maybeSingle();
+      if (ja && ja.status !== "removido") return json({ erro: "Você já está na lista de " + fmtData(ed.data) + " (" + tipoDe(ev, ja.tipo).nome + ")." }, 400);
       const divergente = !!lk.telefone_destino && telefone !== lk.telefone_destino;
-      const taxaValor = lk.tipo === "normal" ? TAXA : 0;
-      const dadosCad = { luau_id: luau.id, pessoa_id: pes.id, link_id: lk.id, origem: lk.origem, tipo: lk.tipo, observacao, telefone_informado: telefone, telefone_divergente: divergente, status: "aguardando", liberado_em: null, liberado_por: null, taxa_recebida: false, desfeito_em: null, desfeito_por: null, criado_em: agora, taxa_valor: taxaValor, entrada_token: novoCodigoEntrada() };
+      const taxaValor = tipoDe(ev, lk.tipo).taxa;
+      const dadosCad = { luau_id: ed.id, evento_id: ev.id, pessoa_id: pes.id, link_id: lk.id, origem: lk.origem, tipo: lk.tipo, observacao, telefone_informado: telefone, telefone_divergente: divergente, status: "aguardando", liberado_em: null, liberado_por: null, taxa_recebida: false, desfeito_em: null, desfeito_por: null, criado_em: agora, taxa_valor: taxaValor, entrada_token: novoCodigoEntrada() };
       const { data: cad, error: ec } = ja
         ? await db.from("lu_cadastros").update(dadosCad).eq("id", ja.id).select("*").single()
         : await db.from("lu_cadastros").insert(dadosCad).select("*").single();
       if (ec || !cad) return json({ erro: "Não consegui colocar seu nome na lista. Tente de novo." }, 500);
-      // Link usado — só agora
       const { data: marcado } = await db.from("lu_links").update({ usado_em: agora, cadastro_id: cad.id }).eq("id", lk.id).is("usado_em", null).select("id");
       if (!marcado || !marcado.length) { await db.from("lu_cadastros").delete().eq("id", cad.id); return json({ erro: "Este link acabou de ser usado por outra pessoa." }, 400); }
-      await log("publico", "cadastro", { cadastro_id: cad.id, origem: lk.origem, tipo: lk.tipo, divergente, juntou, via_qr: !!lk.via_qr });
-      return json({ ok: true, nome: pes.nome, tipo: lk.tipo, tipo_nome: TIPOS[lk.tipo], taxa: taxaValor, luau: luau.data, luau_fmt: fmtData(luau.data), documento: docDe(pes), ingresso: ingressoDe(cad as Cadastro & { entrada_token: string }, pes, luau) });
+      await log(ev, "publico", "cadastro", { cadastro_id: cad.id, origem: lk.origem, tipo: lk.tipo, divergente, juntou, via_qr: !!lk.via_qr });
+      const ing = ingressoDe(ev, cad as Cadastro, pes, ed.data);
+      return json({ ok: true, nome: pes.nome, evento: ev.nome, tipo: lk.tipo, tipo_nome: ing.tipo_nome, taxa: taxaValor, luau: ed.data, luau_fmt: ing.luau_fmt, dia: ing.dia, documento: docDe(pes), ingresso: ing });
     }
 
     // ============================================================== autenticadas ===
-    const perfil = await autenticar(req);
-    if (!perfil) return json({ erro: "PIN inválido." }, 401);
-    const body: Record<string, unknown> = req.method === "POST" ? await req.json().catch(() => ({})) : {};
-    const podeTela = (tela: string) => perfil === tela || perfil === "admin";
-    // 09/12/2026: o Coordenador Comercial também opera a portaria (com o próprio PIN; fica registrado como "hugo")
-    const podePortaria = podeTela("portaria") || perfil === "hugo";
+    const ev = (await eventos()).find((e) => e.slug === (req.headers.get("x-evento") || "luau"));
+    if (!ev) return json({ erro: "Evento não encontrado." }, 404);
+    const quem = await autenticar(req, ev);
+    if (!quem) return json({ erro: "PIN inválido." }, 401);
+    const ed = await edicaoDe(ev);
+    const BLOQ = bloqueio(ev, ed);
+    const info = () => evInfo(ev, ed.data);
+
+    // Quem sou eu neste evento (as telas usam para montar botões)
+    if (p === "/api/eu" && req.method === "GET") {
+      return json({ evento: info(), usuario: { codigo: quem.codigo, nome: quem.nome, casa: quem.casa, lista: quem.lista, portaria: quem.portaria, admin: quem.admin, abas: quem.abas.length } });
+    }
 
     // Situação de um link (a tela do QR Code consulta enquanto a pessoa se cadastra)
     mm = p.match(/^\/api\/situacao\/([A-Za-z0-9]{6,12})$/);
@@ -473,217 +650,264 @@ Deno.serve(async (req: Request) => {
       const { data: l } = await db.from("lu_links").select("*").eq("token", mm[1].toUpperCase()).maybeSingle();
       if (!l) return json({ erro: "Link não encontrado." }, 404);
       const lk = l as Link;
-      if (perfil !== "admin" && lk.origem !== perfil) return json({ erro: "Esse link não é deste perfil." }, 403);
+      if (!quem.admin && lk.origem !== quem.codigo) return json({ erro: "Esse link não é seu." }, 403);
       let nome: string | null = null;
       if (lk.cadastro_id) {
         const { data: c } = await db.from("lu_cadastros").select("pessoa_id").eq("id", lk.cadastro_id).maybeSingle();
-        if (c) {
-          const { data: pp } = await db.from("lu_pessoas").select("nome").eq("id", (c as { pessoa_id: string }).pessoa_id).maybeSingle();
-          if (pp) nome = (pp as { nome: string }).nome;
-        }
+        if (c) { const { data: pp } = await db.from("lu_pessoas").select("nome").eq("id", (c as { pessoa_id: string }).pessoa_id).maybeSingle(); if (pp) nome = (pp as { nome: string }).nome; }
       }
       return json({ status: statusLink(lk), usado_em: lk.usado_em, nome });
     }
 
-    // ------------------------------------------------------------ palco ---
-    if (p === "/api/palco" && req.method === "GET") {
-      if (!podeTela("palco")) return json({ erro: "Só o palco entra aqui." }, 403);
-      const [cota, cotaC, todos] = await Promise.all([cotaPalco(), cotaColab(), linksDoLuau(luau, "palco")]);
-      const links = todos.filter((l) => l.tipo === "premium");
-      const linksC = todos.filter((l) => l.tipo === "normal");
+    // ------------------------------------------------------ distribuir links ---
+    if (p === "/api/distribuir" && req.method === "GET") {
+      const { data: ls } = quem.abas.length ? await db.from("lu_links").select("*").eq("luau_id", ed.id).eq("origem", quem.codigo).order("criado_em", { ascending: false }) : { data: [] };
+      const links = ((ls || []) as Link[]).map((l) => linkSaida(l, ev, ed.data));
       return json({
-        luau: luau.data, luau_fmt: fmtData(luau.data), recarga_em: expiraPalco(luau.data), taxa: TAXA,
-        // sorteio (campos antigos mantidos para a tela antiga continuar funcionando)
-        cota, usados: links.length, restantes: Math.max(0, cota - links.length), links,
-        colab: { cota: cotaC, usados: linksC.length, restantes: Math.max(0, cotaC - linksC.length), links: linksC },
+        evento: info(), bloqueio: BLOQ,
+        usuario: { codigo: quem.codigo, nome: quem.nome, lista: quem.lista, portaria: quem.portaria, admin: quem.admin },
+        abas: quem.abas.map((a) => {
+          const t = tipoDe(ev, a.tipo), meus = links.filter((l) => l.aba === a.id);
+          return { id: a.id, rotulo: a.rotulo, tipo: a.tipo, tipo_nome: t.nome, cor: t.cor, taxa: t.taxa, beneficio: t.beneficio || "", cota: a.cota, usados: meus.length, restantes: a.cota === null ? null : Math.max(0, a.cota - meus.length), pede_obs: a.pede_obs, links: meus };
+        }),
       });
     }
-    if (p === "/api/palco/enviar" && req.method === "POST") {
-      if (FECHADO) return FECHADO;
-      if (!podeTela("palco")) return json({ erro: "Só o palco entra aqui." }, 403);
-      const aba = String(body.aba || "sorteio");
-      const tipo = ABA_TIPO[aba];
-      if (!tipo) return json({ erro: "Aba inválida." }, 400);
+    if (p === "/api/distribuir/enviar" && req.method === "POST") {
+      if (BLOQ) return json({ erro: BLOQ }, 400);
+      const aba = quem.abas.find((a) => a.id === String(body.aba || ""));
+      if (!aba) return json({ erro: "Aba inválida." }, 400);
       const { telefone, erro } = lerTelefone(body);
       if (erro) return json({ erro }, 400);
-      const cota = aba === "colab" ? await cotaColab() : await cotaPalco();
-      const { count } = await db.from("lu_links").select("id", { count: "exact", head: true }).eq("luau_id", luau.id).eq("origem", "palco").eq("tipo", tipo);
-      if ((count || 0) >= cota) return json({ erro: "A cota " + (aba === "colab" ? "dos colaboradores" : "do sorteio") + " desta semana acabou (" + cota + " links). Recarrega sábado às 3h30." }, 400);
-      if (telefone) {
-        const { data: repetido } = await db.from("lu_links").select("id").eq("luau_id", luau.id).eq("telefone_destino", telefone).is("usado_em", null).gt("expira_em", agora).maybeSingle();
-        if (repetido) return json({ erro: "Esse número já recebeu um link esta semana que ainda não foi usado." }, 400);
+      let usados = 0;
+      if (aba.cota !== null) {
+        const { count } = await db.from("lu_links").select("id", { count: "exact", head: true }).eq("luau_id", ed.id).eq("origem", quem.codigo).eq("aba", aba.id);
+        usados = count || 0;
+        if (usados >= aba.cota) return json({ erro: "A cota de " + aba.rotulo + " desta data acabou (" + aba.cota + " links)." }, 400);
       }
-      const l = await gerarLink(luau, "palco", tipo, telefone, perfil, limpa(body.nota, 80) || null, !!body.qr);
+      if (await telefoneRepetido(ed, telefone)) return json({ erro: "Esse número já recebeu um link que ainda não foi usado." }, 400);
+      const l = await gerarLink(ev, ed, quem.codigo, aba.id, aba.tipo, telefone, quem.codigo, limpa(body.nota, 80) || null, !!body.qr);
       if (!l) return json({ erro: "Não consegui gerar o link." }, 500);
-      await log(perfil, aba === "colab" ? "link_palco_colab" : "link_palco", { link_id: l.id, telefone, via_qr: !!body.qr });
-      return json({ ok: true, link: linkSaida(l, luau), restantes: Math.max(0, cota - (count || 0) - 1) });
+      await log(ev, quem.codigo, "link", { link_id: l.id, aba: aba.rotulo, tipo: tipoDe(ev, aba.tipo).nome, telefone, via_qr: !!body.qr });
+      return json({ ok: true, link: linkSaida(l, ev, ed.data), restantes: aba.cota === null ? null : Math.max(0, aba.cota - usados - 1) });
     }
 
-    // ------------------------------------------------------------- hugo ---
-    if (p === "/api/hugo" && req.method === "GET") {
-      if (!podeTela("hugo")) return json({ erro: "Só o Coordenador Comercial entra aqui." }, 403);
-      const links = await linksDoLuau(luau, "hugo");
-      return json({ luau: luau.data, luau_fmt: fmtData(luau.data), taxa: TAXA, gerados: links.length, usados: links.filter((l) => l.status === "usado").length, vence_em: expiraHugo(luau.data), links });
-    }
-    // Lista do Luau da vez, só para consulta: sem documento, nascimento, telefone ou observação
-    if (p === "/api/hugo/lista" && req.method === "GET") {
-      if (!podeTela("hugo")) return json({ erro: "Só o Coordenador Comercial entra aqui." }, 403);
-      const lista = await listaDoLuau(luau);
-      const r = resumoLista(lista);
+    // Lista para consulta (resumida: sem documento, nascimento, telefone ou observação)
+    if (p === "/api/lista" && req.method === "GET") {
+      if (quem.lista === "nao" && !quem.admin) return json({ erro: "Você não tem acesso à lista." }, 403);
+      const lista = await listaDe(ev, ed);
+      const completa = quem.lista === "completa" || quem.admin;
       return json({
-        luau: luau.data, luau_fmt: fmtData(luau.data),
-        resumo: { total: r.total, aguardando: r.aguardando, presentes: r.presentes, premium: r.premium, normal: r.normal, camarote: r.camarote, por_origem: r.por_origem },
-        lista: lista.map((c) => ({ id: c.id, nome: c.nome, nome_busca: c.nome_busca, tipo: c.tipo, tipo_nome: c.tipo_nome, origem: c.origem, status: c.status, liberado_em: c.liberado_em })),
+        evento: info(), resumo: resumoLista(ev, lista),
+        lista: lista.map((c) => completa ? c : { id: c.id, nome: c.nome, nome_busca: c.nome_busca, tipo: c.tipo, tipo_nome: c.tipo_nome, cor: c.cor, origem: c.origem, origem_nome: c.origem_nome, status: c.status, liberado_em: c.liberado_em }),
       });
-    }
-    if (p === "/api/hugo/enviar" && req.method === "POST") {
-      if (FECHADO) return FECHADO;
-      if (!podeTela("hugo")) return json({ erro: "Só o Coordenador Comercial entra aqui." }, 403);
-      const tipo = String(body.tipo || "");
-      if (!TIPOS[tipo]) return json({ erro: "Escolha Vip Premium, Vip Camarote ou Taxa de serviço." }, 400);
-      const { telefone, erro } = lerTelefone(body);
-      if (erro) return json({ erro }, 400);
-      if (telefone) {
-        const { data: repetido } = await db.from("lu_links").select("id").eq("luau_id", luau.id).eq("telefone_destino", telefone).is("usado_em", null).gt("expira_em", agora).maybeSingle();
-        if (repetido) return json({ erro: "Esse número já recebeu um link esta semana que ainda não foi usado." }, 400);
-      }
-      const l = await gerarLink(luau, "hugo", tipo, telefone, perfil, limpa(body.nota, 80) || null, !!body.qr);
-      if (!l) return json({ erro: "Não consegui gerar o link." }, 500);
-      await log(perfil, "link_hugo", { link_id: l.id, telefone, tipo, via_qr: !!body.qr });
-      return json({ ok: true, link: linkSaida(l, luau) });
     }
 
     // --------------------------------------------------------- portaria ---
+    if (p.startsWith("/api/portaria/") && !quem.portaria) return json({ erro: "Você não opera a portaria deste evento." }, 403);
     if (p === "/api/portaria/lista" && req.method === "GET") {
-      if (!podePortaria) return json({ erro: "Só a portaria entra aqui." }, 403);
-      const lista = await listaDoLuau(luau);
-      return json({ luau: luau.data, luau_fmt: fmtData(luau.data), taxa: TAXA, taxa_ate: TAXA_ATE, fim_taxa: fimTaxa(luau.data), resumo: resumoLista(lista), lista: lista.map((c) => ({ id: c.id, nome: c.nome, nome_busca: c.nome_busca, nascimento: c.nascimento, documento: c.documento, tipo: c.tipo, tipo_nome: c.tipo_nome, taxa: c.taxa, status: c.status, liberado_em: c.liberado_em, liberado_por: c.liberado_por, taxa_recebida: c.taxa_recebida })) });
+      const lista = await listaDe(ev, ed);
+      return json({ evento: info(), bloqueio: BLOQ, resumo: resumoLista(ev, lista), lista: lista.map((c) => ({ id: c.id, nome: c.nome, nome_busca: c.nome_busca, nascimento: c.nascimento, documento: c.documento, tipo: c.tipo, tipo_nome: c.tipo_nome, cor: c.cor, taxa: c.taxa, so_open_bar: c.so_open_bar, status: c.status, liberado_em: c.liberado_em, liberado_por: c.liberado_por, liberado_por_nome: c.liberado_por_nome, taxa_recebida: c.taxa_recebida })) });
     }
     if (p === "/api/portaria/liberar" && req.method === "POST") {
-      if (FECHADO) return FECHADO;
-      if (!podePortaria) return json({ erro: "Só a portaria entra aqui." }, 403);
+      if (BLOQ) return json({ erro: BLOQ }, 400);
       if (!uuidOk(body.cadastro_id)) return json({ erro: "Cadastro não informado." }, 400);
-      const { data: c } = await db.from("lu_cadastros").select("*").eq("id", String(body.cadastro_id)).eq("luau_id", luau.id).maybeSingle();
-      if (!c) return json({ erro: "Esse nome não está na lista deste Luau." }, 404);
+      const { data: c } = await db.from("lu_cadastros").select("*").eq("id", String(body.cadastro_id)).eq("luau_id", ed.id).maybeSingle();
+      if (!c) return json({ erro: "Esse nome não está na lista desta data." }, 404);
       const cc = c as Cadastro;
-      if (cc.status === "presente") return json({ erro: "Já entrou às " + new Date(cc.liberado_em!).toLocaleTimeString("pt-BR", { timeZone: "America/Bahia", hour: "2-digit", minute: "2-digit" }) + "." }, 400);
+      if (cc.status === "presente") return json({ erro: "Já entrou às " + horaBahia(cc.liberado_em!) + "." }, 400);
       if (cc.status !== "aguardando") return json({ erro: "Este cadastro não está liberável (" + cc.status + ")." }, 400);
-      const semTaxa = cc.tipo === "normal" && !cobraTaxa(luau.data); // depois do fim do open bar: entra sem pagar
-      const taxa = cc.tipo === "normal" && !semTaxa;
-      if (taxa && !body.taxa_recebida) return json({ erro: "Taxa de serviço: confirme que recebeu os R$ " + taxaDe(cc) + " antes de liberar." }, 400);
-      const { data: feito } = await db.from("lu_cadastros").update({ status: "presente", liberado_em: agora, liberado_por: perfil, taxa_recebida: taxa, desfeito_em: null, desfeito_por: null }).eq("id", cc.id).eq("status", "aguardando").select("id");
+      const valor = taxaDe(ev, cc);
+      const semTaxa = valor > 0 && !cobraAgora(ev, tipoDe(ev, cc.tipo), ed.data); // depois do fim do open bar: entra sem pagar
+      const cobra = valor > 0 && !semTaxa;
+      if (cobra && !body.taxa_recebida) return json({ erro: "Confirme que recebeu os R$ " + valor + " antes de liberar." }, 400);
+      const { data: feito } = await db.from("lu_cadastros").update({ status: "presente", liberado_em: agora, liberado_por: quem.codigo, taxa_recebida: cobra, desfeito_em: null, desfeito_por: null }).eq("id", cc.id).eq("status", "aguardando").select("id");
       if (!feito || !feito.length) return json({ erro: "Este cadastro acabou de ser liberado em outro aparelho." }, 400);
-      await log(perfil, "liberar", { cadastro_id: cc.id, tipo: cc.tipo, taxa_recebida: taxa, via: body.via === "qr" ? "qr" : "lista", sem_taxa: semTaxa });
+      await log(ev, quem.codigo, "liberar", { cadastro_id: cc.id, tipo: cc.tipo, taxa_recebida: cobra, via: body.via === "qr" ? "qr" : "lista", sem_taxa: semTaxa });
       return json({ ok: true, liberado_em: agora, sem_taxa: semTaxa });
     }
-
-    // Leitura do QR do ingresso. Vip Premium libera na hora; Taxa de serviço espera o "Pagamento realizado, liberar".
-    // Sempre devolve os dados para o porteiro conferir o documento (o QR pode estar com outra pessoa).
+    // Leitura do QR do ingresso. Grátis libera na hora; com taxa espera o "Pagamento realizado, liberar".
     if (p === "/api/portaria/qr" && req.method === "POST") {
-      if (!podePortaria) return json({ erro: "Só a portaria entra aqui." }, 403);
       const lido = String(body.codigo || "").trim().toUpperCase();
-      const codigo = lido.replace(/^LUAU-TOA:/, "");
-      if (!/^[A-Z0-9]{16}$/.test(codigo)) return json({ resultado: "invalido", mensagem: "Este QR não é um ingresso do Luau." });
-      const { data: c } = await db.from("lu_cadastros").select("*").eq("entrada_token", codigo).maybeSingle();
+      const m = lido.match(/^(?:[A-Z-]{2,20}:)?([A-Z0-9]{16})$/);
+      if (!m) return json({ resultado: "invalido", mensagem: "Este QR não é um ingresso do Tôa Tôa." });
+      const { data: c } = await db.from("lu_cadastros").select("*").eq("entrada_token", m[1]).maybeSingle();
       if (!c) return json({ resultado: "invalido", mensagem: "Ingresso não encontrado." });
-      const cc = c as Cadastro & { entrada_token: string };
+      const cc = c as Cadastro;
+      const evC = cc.evento_id === ev.id ? ev : (await eventos()).find((e) => e.id === cc.evento_id) || ev;
       const { data: pp } = await db.from("lu_pessoas").select("*").eq("id", cc.pessoa_id).maybeSingle();
       const pes = pp as Pessoa | null;
-      const dados = { cadastro_id: cc.id, nome: pes ? pes.nome : "(excluído)", nascimento: pes ? pes.nascimento : null, documento: pes ? docDe(pes) : null, tipo: cc.tipo, tipo_nome: TIPOS[cc.tipo], taxa: taxaDe(cc) };
-      if (cc.luau_id !== luau.id) {
+      const tC = tipoDe(evC, cc.tipo);
+      const dados = { cadastro_id: cc.id, nome: pes ? pes.nome : "(excluído)", nascimento: pes ? pes.nascimento : null, documento: pes ? docDe(pes) : null, tipo: cc.tipo, tipo_nome: tC.nome, cor: tC.cor, taxa: taxaDe(evC, cc) };
+      if (cc.evento_id !== ev.id) return json({ resultado: "outro_evento", mensagem: "Este ingresso é do " + evC.nome + ", não deste evento.", ...dados });
+      if (cc.luau_id !== ed.id) {
         const { data: outro } = await db.from("lu_luaus").select("data").eq("id", cc.luau_id).maybeSingle();
-        return json({ resultado: "outro_luau", mensagem: "Este ingresso é do Luau de " + (outro ? fmtData((outro as { data: string }).data) : "outra semana") + ".", ...dados });
+        return json({ resultado: "outro_luau", mensagem: "Este ingresso é de " + (outro ? fmtData((outro as { data: string }).data) : "outra data") + ".", ...dados });
       }
       if (cc.status === "presente") return json({ resultado: "ja_entrou", mensagem: "Já entrou às " + horaBahia(cc.liberado_em!) + ".", liberado_em: cc.liberado_em, ...dados });
       if (cc.status !== "aguardando") return json({ resultado: "cancelado", mensagem: cc.status === "removido" ? "Cortesia cancelada pelo administrativo." : "Cortesia não vale mais (" + cc.status + ").", ...dados });
-      if (FECHADO) return FECHADO;
-      const semTaxa = cc.tipo === "normal" && !cobraTaxa(luau.data);
-      if (cc.tipo === "normal" && !semTaxa) {
-        await log(perfil, "qr_lido", { cadastro_id: cc.id, tipo: cc.tipo });
-        return json({ resultado: "pagamento", mensagem: "Receber R$ " + taxaDe(cc) + " de taxa de serviço.", ...dados });
+      if (BLOQ) return json({ erro: BLOQ }, 400);
+      const semTaxa = dados.taxa > 0 && !cobraAgora(ev, tC, ed.data);
+      if (dados.taxa > 0 && !semTaxa) {
+        await log(ev, quem.codigo, "qr_lido", { cadastro_id: cc.id, tipo: cc.tipo });
+        return json({ resultado: "pagamento", mensagem: "Receber R$ " + dados.taxa + " (" + tC.nome + ").", ...dados });
       }
-      const { data: feito } = await db.from("lu_cadastros").update({ status: "presente", liberado_em: agora, liberado_por: perfil, taxa_recebida: false, desfeito_em: null, desfeito_por: null }).eq("id", cc.id).eq("status", "aguardando").select("id");
+      const { data: feito } = await db.from("lu_cadastros").update({ status: "presente", liberado_em: agora, liberado_por: quem.codigo, taxa_recebida: false, desfeito_em: null, desfeito_por: null }).eq("id", cc.id).eq("status", "aguardando").select("id");
       if (!feito || !feito.length) return json({ resultado: "ja_entrou", mensagem: "Acabou de ser liberado em outro aparelho.", ...dados });
-      await log(perfil, "liberar", { cadastro_id: cc.id, tipo: cc.tipo, taxa_recebida: false, via: "qr", sem_taxa: semTaxa });
-      return json({ resultado: "liberado", mensagem: semTaxa ? "Liberado sem taxa (depois das " + TAXA_ATE + ")." : "Liberado.", sem_taxa: semTaxa, liberado_em: agora, ...dados, taxa: semTaxa ? 0 : dados.taxa });
+      await log(ev, quem.codigo, "liberar", { cadastro_id: cc.id, tipo: cc.tipo, taxa_recebida: false, via: "qr", sem_taxa: semTaxa });
+      return json({ resultado: "liberado", mensagem: semTaxa ? "Liberado sem cobrança (passou do horário)." : "Liberado.", sem_taxa: semTaxa, liberado_em: agora, ...dados, taxa: semTaxa ? 0 : dados.taxa });
     }
-    // Desfazer não apaga: volta para aguardando com rastro de quem desfez
     if (p === "/api/portaria/desfazer" && req.method === "POST") {
-      if (!podePortaria) return json({ erro: "Só a portaria entra aqui." }, 403);
       if (!uuidOk(body.cadastro_id)) return json({ erro: "Cadastro não informado." }, 400);
-      const { data } = await db.from("lu_cadastros").update({ status: "aguardando", taxa_recebida: false, desfeito_em: agora, desfeito_por: perfil }).eq("id", String(body.cadastro_id)).eq("luau_id", luau.id).eq("status", "presente").select("id");
+      const { data } = await db.from("lu_cadastros").update({ status: "aguardando", taxa_recebida: false, desfeito_em: agora, desfeito_por: quem.codigo }).eq("id", String(body.cadastro_id)).eq("luau_id", ed.id).eq("status", "presente").select("id");
       if (!data || !data.length) return json({ erro: "Nada para desfazer." }, 400);
-      await log(perfil, "desfazer", { cadastro_id: body.cadastro_id });
+      await log(ev, quem.codigo, "desfazer", { cadastro_id: body.cadastro_id });
       return json({ ok: true });
     }
 
-    // ---------------------------------------------------- administrativo ---
-    if (perfil !== "admin") return json({ erro: "Só o administrativo pode fazer isso." }, 403);
+    // ------------------------------------------------------- diretoria (casa) ---
+    if (p.startsWith("/api/casa/")) {
+      if (!quem.casa) return json({ erro: "Só a diretoria pode fazer isso." }, 403);
+      if (p === "/api/casa/eventos" && req.method === "GET") {
+        const [lista, ls] = await Promise.all([eventos(true), logins(true)]);
+        return json({
+          eventos: lista.map((e) => ({ ...e, info: evInfo(e, edicaoAtual(e)) })),
+          logins: ls.map((l) => ({ id: l.id, nome: l.nome, casa: l.casa, tem_pin: !!l.pin_hash, usado_por: lista.flatMap((e) => e.usuarios.filter((u) => u.login_id === l.id).map((u) => e.nome + " · " + u.nome)) })),
+        });
+      }
+      if (p === "/api/casa/eventos" && req.method === "POST") {
+        const lista = await eventos(true);
+        const atual = body.slug ? lista.find((e) => e.slug === body.slug) || null : null;
+        if (body.slug && !atual) return json({ erro: "Evento não encontrado." }, 404);
+        const v = await validarEvento(body, atual);
+        if (v.erro) return json({ erro: v.erro }, 400);
+        if (v.pins!.length) {
+          const erroCompras = await pinCompras(body.admin_pin);
+          if (erroCompras) return json({ erro: erroCompras + " (necessário para criar PIN)" }, 401);
+        }
+        const linha = v.linha! as Record<string, any>;
+        // PINs novos: cada usuário com PIN novo ganha um login próprio (ou atualiza o seu, se não for compartilhado)
+        for (const { codigo, pin } of v.pins!) {
+          const u = (linha.usuarios as Usuario[]).find((x) => x.codigo === codigo)!;
+          const compartilhado = u.login_id && lista.some((e) => e.usuarios.some((x) => x.login_id === u.login_id && !(atual && e.id === atual.id && x.codigo === codigo)));
+          let login = u.login_id && !compartilhado ? (await logins(true)).find((l) => l.id === u.login_id) || null : null;
+          const dono = await pinEmUso(pin, login ? login.id : null);
+          if (dono) return json({ erro: "O PIN escolhido para " + u.nome + " já é o de " + dono + ". Escolha outro." }, 400);
+          if (!login) {
+            const { data: novo } = await db.from("ct_logins").insert({ nome: u.nome + " (" + linha.nome + ")", prefixo: "toa:" + gerarToken(10) + ":" }).select("*").single();
+            login = novo as Login;
+          }
+          await db.from("ct_logins").update({ pin_hash: await sha256(login.prefixo + pin) }).eq("id", login.id);
+          u.login_id = login.id;
+        }
+        let salvo: Evento;
+        if (atual) {
+          const { data, error } = await db.from("ct_eventos").update(linha).eq("id", atual.id).select("*").single();
+          if (error || !data) return json({ erro: "Não consegui salvar o evento." }, 500);
+          salvo = data as Evento;
+          await log(salvo, quem.codigo, "editar_evento", { evento: salvo.nome });
+        } else {
+          let slug = slugify(String(linha.nome)) || "evento";
+          while (lista.some((e) => e.slug === slug)) slug = slug.slice(0, 26) + "-" + gerarToken(3).toLowerCase();
+          const { data, error } = await db.from("ct_eventos").insert({ ...linha, slug, qr_prefixo: "TOA", ordem: lista.length + 1 }).select("*").single();
+          if (error || !data) return json({ erro: "Não consegui criar o evento." }, 500);
+          salvo = data as Evento;
+          await log(salvo, quem.codigo, "criar_evento", { evento: salvo.nome });
+        }
+        limparCache();
+        return json({ ok: true, slug: salvo.slug });
+      }
+      return json({ erro: "Rota não encontrada." }, 404);
+    }
+
+    // ---------------------------------------------------- administração do evento ---
+    if (!quem.admin) return json({ erro: "Só quem administra o evento pode fazer isso." }, 403);
 
     if (p === "/api/painel" && req.method === "GET") {
-      const [luaus, pessoas, cads, links, logs, cota, cotaC] = await Promise.all([
-        db.from("lu_luaus").select("*").order("data", { ascending: false }).limit(60),
-        db.from("lu_pessoas").select("*").order("nome"),
-        db.from("lu_cadastros").select("*").order("criado_em", { ascending: false }),
-        db.from("lu_links").select("*").order("criado_em", { ascending: false }).limit(500),
-        db.from("lu_log").select("*").order("quando", { ascending: false }).limit(300),
-        cotaPalco(),
-        cotaColab(),
+      const [edicoes, cads, links, logs] = await Promise.all([
+        db.from("lu_luaus").select("*").eq("evento_id", ev.id).order("data", { ascending: false }).limit(60),
+        quem.casa ? db.from("lu_cadastros").select("*").order("criado_em", { ascending: false }) : db.from("lu_cadastros").select("*").eq("evento_id", ev.id).order("criado_em", { ascending: false }),
+        db.from("lu_links").select("*").eq("evento_id", ev.id).order("criado_em", { ascending: false }).limit(500),
+        db.from("lu_log").select("*").eq("evento_id", ev.id).order("quando", { ascending: false }).limit(300),
       ]);
-      const listaLuaus = (luaus.data || []) as Luau[];
-      const luauPorId = new Map<string, Luau>();
-      for (const l of listaLuaus) luauPorId.set(l.id, l);
+      const todosEv = await eventos();
+      const listaEd = (edicoes.data || []) as Edicao[];
+      const edPorId = new Map<string, Edicao>();
+      for (const l of listaEd) edPorId.set(l.id, l);
       const todosCads = (cads.data || []) as Cadastro[];
+      // Datas de cadastros de outros eventos (histórico da diretoria)
+      const faltam = Array.from(new Set(todosCads.map((c) => c.luau_id).filter((id) => !edPorId.has(id))));
+      if (faltam.length) { const { data: outras } = await db.from("lu_luaus").select("*").in("id", faltam); for (const l of (outras || []) as Edicao[]) edPorId.set(l.id, l); }
+      const pessoaIds = Array.from(new Set(todosCads.map((c) => c.pessoa_id)));
+      const { data: pes } = quem.casa ? await db.from("lu_pessoas").select("*").order("nome") : pessoaIds.length ? await db.from("lu_pessoas").select("*").in("id", pessoaIds).order("nome") : { data: [] };
       const porPessoa = new Map<string, Cadastro[]>();
       for (const c of todosCads) { if (!porPessoa.has(c.pessoa_id)) porPessoa.set(c.pessoa_id, []); porPessoa.get(c.pessoa_id)!.push(c); }
-      const ultimas8 = listaLuaus.slice(0, 8).map((l) => l.id);
-      const base = ((pessoas.data || []) as Pessoa[]).map((pp) => {
-        const hist = (porPessoa.get(pp.id) || []).filter((c) => c.status !== "removido").map((c) => ({ id: c.id, luau: luauPorId.get(c.luau_id)?.data || null, origem: c.origem, tipo: c.tipo, status: c.status, observacao: c.observacao, telefone_divergente: c.telefone_divergente, liberado_em: c.liberado_em, liberado_por: c.liberado_por, taxa_recebida: c.taxa_recebida }));
-        // Alerta do palco conta só o sorteio (Vip Premium): colaborador do palco pode vir toda semana
-        const rec = (orig: string) => hist.filter((h) => h.origem === orig && !(orig === "palco" && h.tipo === "normal") && ultimas8.includes((porPessoa.get(pp.id) || []).find((c) => c.id === h.id)!.luau_id)).length;
-        return { ...publico(pp), criado_em: pp.criado_em, historico: hist, total: hist.length, presencas: hist.filter((h) => h.status === "presente").length, faltas: hist.filter((h) => h.status === "nao_compareceu").length, palco_8sem: rec("palco"), hugo_8sem: rec("hugo"), alerta: rec("palco") >= 2 ? "palco_repetido" : rec("hugo") >= 2 ? "hugo_recorrente" : null };
+      const ultimas8 = new Set(listaEd.slice(0, 8).map((l) => l.id));
+      const alertaveis = ev.usuarios.flatMap((u) => (u.abas || []).filter((a) => a.alerta).map((a) => ({ origem: u.codigo, tipo: a.tipo, nome: u.nome })));
+      const base = ((pes || []) as Pessoa[]).map((pp) => {
+        const meus = (porPessoa.get(pp.id) || []).filter((c) => c.status !== "removido");
+        const hist = meus.map((c) => {
+          const e = todosEv.find((x) => x.id === c.evento_id) || ev;
+          return { id: c.id, evento: e.nome, luau: edPorId.get(c.luau_id)?.data || null, origem: c.origem, origem_nome: nomeDe(e, c.origem), tipo: c.tipo, tipo_nome: tipoDe(e, c.tipo).nome, cor: tipoDe(e, c.tipo).cor, status: c.status, observacao: c.observacao, telefone_divergente: c.telefone_divergente, liberado_em: c.liberado_em, liberado_por: c.liberado_por, liberado_por_nome: nomeDe(e, c.liberado_por), taxa: taxaDe(e, c), taxa_recebida: c.taxa_recebida };
+        });
+        // Alerta: 2+ cortesias da mesma fonte (abas marcadas com alerta) nas últimas 8 edições deste evento
+        const contagem = new Map<string, number>();
+        for (const c of meus) if (c.evento_id === ev.id && ultimas8.has(c.luau_id)) {
+          const a = alertaveis.find((x) => x.origem === c.origem && x.tipo === c.tipo);
+          if (a) contagem.set(a.nome, (contagem.get(a.nome) || 0) + 1);
+        }
+        const alertas = Array.from(contagem.entries()).filter(([, n]) => n >= 2).map(([nome, n]) => nome + " " + n + "× em 8 datas");
+        const noEvento = meus.filter((c) => c.evento_id === ev.id);
+        return {
+          id: pp.id, nome: pp.nome, telefone: pp.telefone, nascimento: pp.nascimento, cpf: pp.cpf, rg: pp.rg, documento: docDe(pp), criado_em: pp.criado_em,
+          status: meus.some((c) => c.luau_id === ed.id) ? "ativo" : "inativo",
+          historico: hist, total: hist.length, presencas: hist.filter((h) => h.status === "presente").length, faltas: hist.filter((h) => h.status === "nao_compareceu").length,
+          no_evento: noEvento.length, alerta: alertas.length ? alertas.join(" · ") : null,
+        };
       });
-      const listaAtual = await listaDoLuau(luau, true);
-      const luausSaida = [];
-      for (const l of listaLuaus) {
+      const listaAtual = await listaDe(ev, ed, true);
+      const edicoesSaida = listaEd.map((l) => {
         const cs = todosCads.filter((c) => c.luau_id === l.id && c.status !== "removido");
         const pres = cs.filter((c) => c.status === "presente");
-        luausSaida.push({ id: l.id, data: l.data, status: l.status, fechado_em: l.fechado_em, total: cs.length, presentes: pres.length, nao_compareceu: cs.filter((c) => c.status === "nao_compareceu").length, premium: pres.filter((c) => c.tipo === "premium").length, normal: pres.filter((c) => c.tipo === "normal").length, camarote: pres.filter((c) => c.tipo === "camarote").length, taxa_recebida: pres.filter((c) => c.tipo === "normal" && c.taxa_recebida).reduce((s, c) => s + taxaDe(c), 0), palco: cs.filter((c) => c.origem === "palco").length, hugo: cs.filter((c) => c.origem === "hugo").length, admin: cs.filter((c) => c.origem === "admin").length });
-      }
+        const por_tipo: Record<string, number> = {}, por_origem: Record<string, number> = {};
+        for (const c of pres) por_tipo[c.tipo] = (por_tipo[c.tipo] || 0) + 1;
+        for (const c of cs) por_origem[c.origem] = (por_origem[c.origem] || 0) + 1;
+        return { id: l.id, data: l.data, status: l.status, fechado_em: l.fechado_em, total: cs.length, presentes: pres.length, nao_compareceu: cs.filter((c) => c.status === "nao_compareceu").length, por_tipo, por_origem, taxa_recebida: pres.filter((c) => c.taxa_recebida).reduce((s, c) => s + taxaDe(ev, c), 0) };
+      });
       return json({
-        luau: luau.data, luau_fmt: fmtData(luau.data), taxa: TAXA, taxa_ate: TAXA_ATE, cota_palco: cota, cota_colab: cotaC,
-        expira_hugo: expiraHugo(luau.data), expira_palco: expiraPalco(luau.data),
-        lista: listaAtual, resumo: resumoLista(listaAtual), luaus: luausSaida, pessoas: base,
-        links: ((links.data || []) as Link[]).map((l) => ({ ...linkSaida(l, luauPorId.get(l.luau_id) || luau) })),
-        log: logs.data || [],
+        evento: info(), bloqueio: BLOQ, casa: quem.casa, eu: { codigo: quem.codigo, nome: quem.nome },
+        luau: ed.data, luau_fmt: fmtData(ed.data), luau_status: ed.status,
+        cotas: ev.usuarios.flatMap((u) => (u.abas || []).filter((a) => a.cota !== null).map((a) => ({ usuario: u.nome, aba: a.rotulo, cota: a.cota, usados: ((links.data || []) as Link[]).filter((l) => l.luau_id === ed.id && l.origem === u.codigo && l.aba === a.id).length }))),
+        lista: listaAtual, resumo: resumoLista(ev, listaAtual), luaus: edicoesSaida, pessoas: base,
+        links: ((links.data || []) as Link[]).map((l) => linkSaida(l, ev, edPorId.get(l.luau_id)?.data || ed.data)),
+        log: ((logs.data || []) as { perfil: string }[]).map((l) => ({ ...l, quem_nome: nomeDe(ev, l.perfil) })),
       });
     }
 
-    // Lista de um Luau antigo (exportação)
+    // Lista de uma data antiga (exportação)
     mm = p.match(/^\/api\/luaus\/([0-9a-f-]{36})$/);
     if (mm && req.method === "GET") {
-      const { data: l } = await db.from("lu_luaus").select("*").eq("id", mm[1]).maybeSingle();
-      if (!l) return json({ erro: "Luau não encontrado." }, 404);
-      const lista = await listaDoLuau(l as Luau, true);
-      return json({ luau: (l as Luau).data, status: (l as Luau).status, resumo: resumoLista(lista), lista });
+      const { data: l } = await db.from("lu_luaus").select("*").eq("id", mm[1]).eq("evento_id", ev.id).maybeSingle();
+      if (!l) return json({ erro: "Data não encontrada." }, 404);
+      const lista = await listaDe(ev, l as Edicao, true);
+      return json({ luau: (l as Edicao).data, status: (l as Edicao).status, resumo: resumoLista(ev, lista), lista });
     }
 
-    // Links do próprio administrativo (origem "admin"; vencem sábado 3h30 como os do Hugo)
+    // Link do administrativo: qualquer tipo, sem cota, pede observação
     if (p === "/api/admin/enviar" && req.method === "POST") {
-      if (FECHADO) return FECHADO;
+      if (BLOQ) return json({ erro: BLOQ }, 400);
       const tipo = String(body.tipo || "");
-      if (!TIPOS[tipo]) return json({ erro: "Escolha Vip Premium, Vip Camarote ou Taxa de serviço." }, 400);
+      if (!ev.tipos.some((t) => t.codigo === tipo)) return json({ erro: "Escolha o tipo de cortesia." }, 400);
       const { telefone, erro } = lerTelefone(body);
       if (erro) return json({ erro }, 400);
-      const l = await gerarLink(luau, "admin", tipo, telefone, perfil, limpa(body.nota, 80) || null, !!body.qr);
+      const l = await gerarLink(ev, ed, quem.codigo, null, tipo, telefone, quem.codigo, limpa(body.nota, 80) || null, !!body.qr);
       if (!l) return json({ erro: "Não consegui gerar o link." }, 500);
-      await log(perfil, "link_admin", { link_id: l.id, telefone, tipo, nota: l.nota, via_qr: !!body.qr });
-      return json({ ok: true, link: linkSaida(l, luau) });
+      await log(ev, quem.codigo, "link_admin", { link_id: l.id, telefone, tipo: tipoDe(ev, tipo).nome, nota: l.nota, via_qr: !!body.qr });
+      return json({ ok: true, link: linkSaida(l, ev, ed.data) });
     }
 
-    // Cadastro manual (adm pode tudo, com motivo obrigatório; fica no log)
+    // Cadastro manual (com motivo obrigatório; fica no registro)
     if (p === "/api/admin/cadastro" && req.method === "POST") {
-      if (FECHADO) return FECHADO;
+      if (BLOQ) return json({ erro: BLOQ }, 400);
       const doc = normDoc(body.documento);
       if (!doc) return json({ erro: "Documento inválido. Digite o CPF (11 números) ou o RG." }, 400);
       const nome = limpa(body.nome);
@@ -693,11 +917,10 @@ Deno.serve(async (req: Request) => {
       const nascimento = String(body.nascimento || "");
       if (!dataOk(nascimento)) return json({ erro: "Data de nascimento inválida." }, 400);
       const tipo = String(body.tipo || "");
-      if (!TIPOS[tipo]) return json({ erro: "Escolha Vip Premium, Vip Camarote ou Taxa de serviço." }, 400);
+      if (!ev.tipos.some((t) => t.codigo === tipo)) return json({ erro: "Escolha o tipo de cortesia." }, 400);
       const motivo = limpa(body.motivo, 200);
       if (motivo.length < 5) return json({ erro: "Escreva o motivo do cadastro manual." }, 400);
-      const q = doc.cpf ? db.from("lu_pessoas").select("*").eq("cpf", doc.cpf) : db.from("lu_pessoas").select("*").eq("rg", doc.rg!);
-      let pes = ((await q.maybeSingle()).data as Pessoa | null) || null;
+      let pes = ((await pessoaPorDoc(doc)).data as Pessoa | null) || null;
       const dados = { nome, nome_busca: normBusca(nome), telefone, nascimento, status: "ativo", atualizado_em: agora, ...doc };
       if (pes) pes = (await db.from("lu_pessoas").update(dados).eq("id", pes.id).select("*").single()).data as Pessoa;
       else {
@@ -705,23 +928,23 @@ Deno.serve(async (req: Request) => {
         if (error || !ins) return json({ erro: "Não consegui salvar a pessoa." }, 500);
         pes = ins as Pessoa;
       }
-      const { data: ja } = await db.from("lu_cadastros").select("id,status").eq("luau_id", luau.id).eq("pessoa_id", pes.id).maybeSingle();
-      if (ja && ja.status !== "removido") return json({ erro: nome + " já está na lista deste Luau." }, 400);
-      const dadosCad = { luau_id: luau.id, pessoa_id: pes.id, link_id: null, origem: "admin", tipo, observacao: motivo, telefone_informado: telefone, telefone_divergente: false, status: "aguardando", liberado_em: null, liberado_por: null, taxa_recebida: false, desfeito_em: null, desfeito_por: null, criado_em: agora, taxa_valor: tipo === "normal" ? TAXA : 0, entrada_token: novoCodigoEntrada() };
+      const { data: ja } = await db.from("lu_cadastros").select("id,status").eq("luau_id", ed.id).eq("pessoa_id", pes.id).maybeSingle();
+      if (ja && ja.status !== "removido") return json({ erro: nome + " já está na lista desta data." }, 400);
+      const dadosCad = { luau_id: ed.id, evento_id: ev.id, pessoa_id: pes.id, link_id: null, origem: quem.codigo, tipo, observacao: motivo, telefone_informado: telefone, telefone_divergente: false, status: "aguardando", liberado_em: null, liberado_por: null, taxa_recebida: false, desfeito_em: null, desfeito_por: null, criado_em: agora, taxa_valor: tipoDe(ev, tipo).taxa, entrada_token: novoCodigoEntrada() };
       const { data: cad, error } = ja ? await db.from("lu_cadastros").update(dadosCad).eq("id", ja.id).select("id").single() : await db.from("lu_cadastros").insert(dadosCad).select("id").single();
       if (error || !cad) return json({ erro: "Não consegui colocar na lista." }, 500);
-      await log(perfil, "cadastro_manual", { cadastro_id: cad.id, nome, tipo, motivo });
+      await log(ev, quem.codigo, "cadastro_manual", { cadastro_id: cad.id, nome, tipo: tipoDe(ev, tipo).nome, motivo });
       return json({ ok: true, id: cad.id });
     }
 
-    // Tirar alguém da lista desta semana (não apaga: status "removido" + log)
+    // Tirar alguém da lista (não apaga: status "removido" + registro)
     mm = p.match(/^\/api\/admin\/cadastros\/([0-9a-f-]{36})\/remover$/);
     if (mm && req.method === "POST") {
       const motivo = limpa(body.motivo, 200);
       if (motivo.length < 5) return json({ erro: "Escreva o motivo." }, 400);
-      const { data } = await db.from("lu_cadastros").update({ status: "removido", desfeito_em: agora, desfeito_por: perfil }).eq("id", mm[1]).in("status", ["aguardando", "presente"]).select("id");
+      const { data } = await db.from("lu_cadastros").update({ status: "removido", desfeito_em: agora, desfeito_por: quem.codigo }).eq("id", mm[1]).eq("evento_id", ev.id).in("status", ["aguardando", "presente"]).select("id");
       if (!data || !data.length) return json({ erro: "Cadastro não encontrado ou já fechado." }, 400);
-      await log(perfil, "remover_da_lista", { cadastro_id: mm[1], motivo });
+      await log(ev, quem.codigo, "remover_da_lista", { cadastro_id: mm[1], motivo });
       return json({ ok: true });
     }
 
@@ -734,48 +957,20 @@ Deno.serve(async (req: Request) => {
       if (!telefone) return json({ erro: ERRO_TEL }, 400);
       const nascimento = String(body.nascimento || "");
       if (!dataOk(nascimento)) return json({ erro: "Data de nascimento inválida." }, 400);
+      if (!quem.casa) {
+        const { data: tem } = await db.from("lu_cadastros").select("id").eq("pessoa_id", mm[1]).eq("evento_id", ev.id).limit(1);
+        if (!tem || !tem.length) return json({ erro: "Pessoa não encontrada neste evento." }, 403);
+      }
       const { data, error } = await db.from("lu_pessoas").update({ nome, nome_busca: normBusca(nome), telefone, nascimento, atualizado_em: agora }).eq("id", mm[1]).select("id");
       if (error || !data || !data.length) return json({ erro: "Pessoa não encontrada." }, 400);
-      await log(perfil, "editar_pessoa", { pessoa_id: mm[1], nome, telefone });
-      return json({ ok: true });
-    }
-    mm = p.match(/^\/api\/admin\/pessoas\/([0-9a-f-]{36})\/status$/);
-    if (mm && req.method === "POST") {
-      const st = String(body.status || "");
-      if (!["ativo", "inativo"].includes(st)) return json({ erro: "Status inválido." }, 400);
-      const { data } = await db.from("lu_pessoas").update({ status: st, atualizado_em: agora }).eq("id", mm[1]).select("id");
-      if (!data || !data.length) return json({ erro: "Pessoa não encontrada." }, 400);
-      await log(perfil, "status_pessoa", { pessoa_id: mm[1], status: st, motivo: limpa(body.motivo, 200) || null });
+      await log(ev, quem.codigo, "editar_pessoa", { pessoa_id: mm[1], nome, telefone });
       return json({ ok: true });
     }
 
-    // Cotas do palco: sorteio (cota_palco) e colaboradores (cota_colab); manda uma ou as duas
-    if (p === "/api/admin/config" && req.method === "POST") {
-      const novas: Record<string, number> = {};
-      for (const [campo, chave] of [["cota_palco", "lu_cota_palco"], ["cota_colab", "lu_cota_colab"]]) {
-        if (body[campo] === undefined || body[campo] === "") continue;
-        const v = Number(body[campo]);
-        if (!Number.isInteger(v) || v < 0 || v > 999) return json({ erro: "Cota inválida." }, 400);
-        novas[chave] = v;
-      }
-      // Horário em que a Taxa de serviço deixa de ser cobrada (fim do open bar)
-      let novoAte: string | null = null;
-      if (body.taxa_ate !== undefined && body.taxa_ate !== "") {
-        novoAte = String(body.taxa_ate);
-        if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(novoAte)) return json({ erro: "Horário inválido. Use HH:MM, ex.: 23:30." }, 400);
-        await db.from("config").upsert({ chave: "lu_taxa_ate", valor: novoAte }, { onConflict: "chave" });
-        await log(perfil, "taxa_ate", { taxa_ate: novoAte });
-      }
-      if (!Object.keys(novas).length) return novoAte ? json({ ok: true }) : json({ erro: "Nenhuma cota informada." }, 400);
-      for (const [chave, v] of Object.entries(novas)) await db.from("config").upsert({ chave, valor: String(v) }, { onConflict: "chave" });
-      await log(perfil, "cota_palco", { sorteio: novas.lu_cota_palco ?? null, colaboradores: novas.lu_cota_colab ?? null });
-      return json({ ok: true });
-    }
-
-    // Fechar o Luau da semana na mão (antes do sábado 3h30) — abre o próximo automaticamente
+    // Encerrar a data atual na mão (antes do horário) — a próxima abre depois do horário normal de encerramento
     if (p === "/api/admin/fechar" && req.method === "POST") {
-      if (luau.status !== "aberto") return json({ erro: "Este Luau já está fechado." }, 400);
-      await fecharLuau(luau, perfil);
+      if (ed.status !== "aberto") return json({ erro: "Esta data já está fechada." }, 400);
+      await fecharEdicao(ev, ed, quem.codigo);
       return json({ ok: true });
     }
 
