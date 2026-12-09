@@ -27,7 +27,7 @@ const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SE
 
 const CORS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "content-type, x-pin, x-perfil, x-usuario, x-evento",
+  "Access-Control-Allow-Headers": "content-type, x-pin, x-perfil, x-usuario, x-evento, x-como",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
 };
 const ALFABETO = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -228,6 +228,10 @@ async function autenticar(req: Request, ev: Evento): Promise<Quem | null> {
   if (codigo === "casa") {
     for (const l of todos.filter((x) => x.casa)) {
       if (await confere(l, pin)) {
+        // Diretoria abrindo a tela de um usuário (x-como): age como ele (abas, cotas), com todos os poderes da diretoria
+        const como = req.headers.get("x-como") || "";
+        const alvo = como ? ev.usuarios.find((x) => x.codigo === como) : null;
+        if (alvo) return quemCasa(alvo.codigo, alvo.nome, alvo.abas || []);
         // Se a diretoria tem usuário neste evento, age com ele (ex.: "admin" no Luau)
         const u = ev.usuarios.find((x) => x.login_id === l.id);
         return quemCasa(u ? u.codigo : "casa", u ? u.nome : "Diretoria", u ? u.abas || [] : []);

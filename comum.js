@@ -68,6 +68,8 @@ let USUARIO = null, PIN = null;
 async function api(rota, opts = {}) {
   const headers = { "Content-Type": "application/json", "x-evento": opts.evento || EVENTO, ...(opts.headers || {}) };
   if (USUARIO && PIN) { headers["x-usuario"] = USUARIO; headers["x-pin"] = PIN; }
+  // Diretoria abrindo a tela de um usuário (ex.: Palco): age como ele, com as abas e cotas dele
+  if (USUARIO === "casa" && PARAMS.get("u") && PARAMS.get("u") !== "casa") headers["x-como"] = PARAMS.get("u");
   const r = await fetch(API + rota, { method: opts.method || "GET", headers, body: opts.body ? JSON.stringify(opts.body) : undefined });
   let dados = null;
   try { dados = await r.json(); } catch { dados = { erro: "Resposta inválida do servidor." }; }
@@ -109,7 +111,7 @@ async function telaPin(aoEntrar, opcoes = {}) {
   const todos = ev ? ev.usuarios.map((u) => u.codigo) : [];
   // Todos os usuários (para a escolha do "criar PIN"); a entrada automática respeita o usuário pedido na URL
   const escolhas = [...new Set([pedido, ...todos, "casa"].filter((c) => c && (c === "casa" || todos.includes(c))))];
-  const ordem = opcoes.somente || (pedido ? [pedido] : [...new Set([localStorage.getItem("ct_u_" + EVENTO), ...todos, "casa"].filter((c) => c && (c === "casa" || todos.includes(c))))]);
+  const ordem = opcoes.somente || (pedido ? [pedido, "casa"] : [...new Set([localStorage.getItem("ct_u_" + EVENTO), ...todos, "casa"].filter((c) => c && (c === "casa" || todos.includes(c))))]);
   const nomeU = (c) => c === "casa" ? "Diretoria" : (ev && ev.usuarios.find((u) => u.codigo === c) || {}).nome || c;
   const tentar = async (candidatos, pin) => {
     for (const c of candidatos) {
