@@ -282,10 +282,21 @@ function cartaoIngresso(g) {
     </div>
     <p class="pequeno centro" style="margin-top:10px">Perdeu o ingresso? Ele pode ser recuperado em <a href="${esc(linkIngresso())}">${esc(linkIngresso().replace(/^https?:\/\//, ""))}</a> com o documento e a data de nascimento.</p>`;
 }
-function ligarIngresso(g) {
+// telefone: o WhatsApp digitado no cadastro (abre a conversa da pessoa com ela mesma). Sem ele, pergunta o número.
+function ligarIngresso(g, telefone) {
   $("#ingGaleria").onclick = () => salvarImagemIngresso(g);
   $("#ingPdf").onclick = () => baixarArquivo(pdfIngresso(g), nomeArquivoIngresso(g, "pdf"));
-  $("#ingWhats").onclick = () => window.open("https://wa.me/?text=" + encodeURIComponent("Meu ingresso do Luau Tôa Tôa de sexta " + g.luau_fmt + " (" + g.tipo_nome + "). Para abrir de novo, use o documento e a data de nascimento em:\n" + linkIngresso()), "_blank");
+  const texto = "Meu ingresso do Luau Tôa Tôa de sexta " + g.luau_fmt + " (" + g.tipo_nome + "). Para abrir de novo, use o documento e a data de nascimento em:\n" + linkIngresso();
+  $("#ingWhats").onclick = async () => {
+    let tel = String(telefone || "").replace(/\D/g, "");
+    if (tel.length < 10) {
+      const r = await modalForm("Seu WhatsApp", [{ id: "tel", label: "Número com DDD", tipo: "tel", mascara: "tel", valor: "", placeholder: "(73) 99999-9999", obrigatorio: true }], "Abrir WhatsApp");
+      if (!r) return;
+      tel = String(r.tel || "").replace(/\D/g, "");
+      if (tel.length < 10) return toast("Número inválido. Digite DDD + número.", true);
+    }
+    location.href = urlWhats(tel, texto);
+  };
 }
 
 function baixarArquivo(blob, nome) {

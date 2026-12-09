@@ -79,19 +79,19 @@ function passo2() {
     $("#concluir").disabled = true;
     try {
       const r = await api("/link/" + token + "/cadastro", { method: "POST", body: { documento: d.documento, nome: $("#nome").value, telefone: $("#tel").value, nascimento: $("#nasc").value, observacao: $("#obs") ? $("#obs").value : "" } });
-      concluido(r);
+      concluido(r, $("#tel").value);
     } catch (e) { erro.textContent = e.message; erro.classList.remove("oculto"); $("#concluir").disabled = false; }
   };
 }
 
-function concluido(r) {
+function concluido(r, telefone) {
   mostrar(`
     <div class="cartao marinho centro">
       <h2 style="font-size:24px">Pronto, ${esc(r.nome.split(" ")[0])}!</h2>
       <p>Seu nome está na lista do <b style="color:var(--amarelo)">Luau de sexta ${esc(r.luau_fmt)}</b>. Este é o seu ingresso: <b>salve na galeria ou em PDF</b> e mostre na portaria junto com o seu <b>${esc(r.documento.tipo)}</b>.</p>
     </div>
     ${r.ingresso ? cartaoIngresso(r.ingresso) : ""}`);
-  if (r.ingresso) ligarIngresso(r.ingresso);
+  if (r.ingresso) ligarIngresso(r.ingresso, telefone);
 }
 // Link já usado: mostra o ingresso de novo (enquanto valer para o Luau da semana)
 function mostrarIngresso(g) {
