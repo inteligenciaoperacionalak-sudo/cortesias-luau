@@ -34,11 +34,11 @@ function render() {
     <div class="cards">
       <div class="card"><div class="n">${e.gerados}</div><div class="r">links gerados esta semana</div></div>
       <div class="card"><div class="n">${e.usados}</div><div class="r">cadastros concluídos</div></div>
-      <div class="card"><div class="n" style="font-size:16px;padding-top:6px">${premium} Premium · ${camarote} Camarote · ${normal} Taxa de serviço</div><div class="r">vencem sábado 5h</div></div>
+      <div class="card"><div class="n" style="font-size:16px;padding-top:6px">${premium} Premium · ${camarote} Camarote · ${normal} Taxa de serviço</div><div class="r">vencem sábado 3h30</div></div>
     </div>
     <div class="cartao nao-imprime">
       <h2>Enviar link de cadastro</h2>
-      <p class="pequeno">Para o Luau de <b>${e.luau_fmt}</b>. Cada link (ou QR Code) vale uma vez e vence sábado às 5h. No cadastro a pessoa escreve por que tem acesso ao Vip.</p>
+      <p class="pequeno">Para o Luau de <b>${e.luau_fmt}</b>. Cada link (ou QR Code) vale uma vez e vence sábado às 3h30. No cadastro a pessoa escreve por que tem acesso ao Vip.</p>
       <label>Tipo</label>
       <div class="linha">
         <button class="botao ${tipo === "premium" ? "amarelo" : "leve"}" data-tipo="premium">Vip Premium · entrada grátis</button>

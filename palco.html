@@ -32,8 +32,8 @@ function render() {
   const e = estado, a = daAba();
   $("#topoSub").textContent = "Luau de sexta " + e.luau_fmt;
   const explica = aba === "colab"
-    ? `Para os funcionários do palco. Digite o WhatsApp do colaborador. O cadastro é para o Luau de <b>${e.luau_fmt}</b>, com entrada pagando <b>R$ ${e.taxa}</b> de taxa de serviço na portaria. O link vale uma vez e vence sábado 8h.`
-    : `Digite o WhatsApp da pessoa sorteada. A mensagem já vai pronta com o link de cadastro (vale uma vez; vence sábado 8h). O cadastro é para o Luau de <b>${e.luau_fmt}</b>, com entrada 100% gratuita.`;
+    ? `Para os funcionários do palco. Digite o WhatsApp do colaborador. O cadastro é para o Luau de <b>${e.luau_fmt}</b>, com entrada pagando <b>R$ ${e.taxa}</b> de taxa de serviço na portaria. O link vale uma vez e vence sábado 3h30.`
+    : `Digite o WhatsApp da pessoa sorteada. A mensagem já vai pronta com o link de cadastro (vale uma vez; vence sábado 3h30). O cadastro é para o Luau de <b>${e.luau_fmt}</b>, com entrada 100% gratuita.`;
   $("main").innerHTML = `
     <div class="abas">
       <button class="${aba === "sorteio" ? "ativa" : ""}" data-aba="sorteio">Sorteio · ${e.restantes}/${e.cota}</button>
@@ -42,7 +42,7 @@ function render() {
     <div class="cards">
       <div class="card destaque"><div class="n">${a.restantes}</div><div class="r">links restantes esta semana</div></div>
       <div class="card"><div class="n">${a.usados}<span style="font-size:14px;color:var(--suave)"> / ${a.cota}</span></div><div class="r">enviados</div></div>
-      <div class="card"><div class="n" style="font-size:16px;padding-top:6px">sáb. 8h</div><div class="r">recarrega (${fmtData(e.recarga_em.slice(0,10))})</div></div>
+      <div class="card"><div class="n" style="font-size:16px;padding-top:6px">sáb. 3h30</div><div class="r">recarrega (${fmtData(e.recarga_em.slice(0,10))})</div></div>
     </div>
     <div class="cartao">
       <h2>${a.titulo}</h2>

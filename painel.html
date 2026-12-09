@@ -104,7 +104,7 @@ function renderLista() {
   else {
     $("#manual").onclick = cadastroManual;
     $("#fechar").onclick = async () => {
-      if (!(await confirmar("Fechar o Luau de " + D.luau_fmt + " agora? Quem não entrou vira 'não compareceu', todos ficam inativos e nada mais entra na lista até sábado 8h."))) return;
+      if (!(await confirmar("Fechar o Luau de " + D.luau_fmt + " agora? Quem não entrou vira 'não compareceu', todos ficam inativos e nada mais entra na lista até sábado 3h30."))) return;
       try { await api("/admin/fechar", { method: "POST", body: {} }); toast("Luau fechado."); await carregar(); } catch (e) { toast(e.message, true); }
     };
     $$("[data-remover]").forEach((b) => b.onclick = async () => {
@@ -190,7 +190,7 @@ function renderLinks() {
   $("#conteudo").innerHTML = `
     <div class="cartao">
       <h2>Gerar link do administrativo</h2>
-      <p class="pequeno">Para o Luau de <b>${esc(D.luau_fmt)}</b>, origem "Administrativo". Vale uma vez e vence sábado às 5h. Número é opcional (só para abrir a mensagem no WhatsApp).</p>
+      <p class="pequeno">Para o Luau de <b>${esc(D.luau_fmt)}</b>, origem "Administrativo". Vale uma vez e vence sábado às 3h30. Número é opcional (só para abrir a mensagem no WhatsApp).</p>
       <div class="linha">
         <div><label>Tipo</label><select id="advTipo"><option value="premium">Vip Premium (grátis)</option><option value="camarote">Vip Camarote (grátis)</option><option value="normal">Taxa de serviço (R$ ${D.taxa} na portaria)</option></select></div>
         <div><label>WhatsApp (opcional)</label><input id="advTel" type="tel" inputmode="numeric" placeholder="(73) 99999-9999"></div>
@@ -202,7 +202,7 @@ function renderLinks() {
     </div>
     <div class="cartao">
       <div class="linha nao-imprime" style="align-items:center"><h2 style="margin:0">Links enviados</h2><button class="botao leve pequeno fixo" id="exportar">Exportar Excel</button></div>
-      <p class="pequeno">Cada link registra quem gerou, a hora e, quando informado, o telefone de destino. Palco vence sábado 8h; comercial vence sábado 5h.</p>
+      <p class="pequeno">Cada link registra quem gerou, a hora e, quando informado, o telefone de destino. Todos vencem sábado 3h30, quando o Luau encerra.</p>
       <div class="ferramentas nao-imprime"><input id="busca" placeholder="Buscar pelo telefone…" value="${esc(busca)}"></div>
       <div class="tabela-rolagem"><table>
         <thead><tr><th>Luau</th><th>Fonte</th><th>Tipo</th><th>Telefone</th><th>Anotação</th><th>Enviado em</th><th>Gerado por</th><th>Situação</th><th>Cadastro concluído</th></tr></thead>

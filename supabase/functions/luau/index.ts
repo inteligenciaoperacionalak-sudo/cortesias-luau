@@ -1,6 +1,6 @@
 // Cortesias do Luau — API (Tôa Tôa)
 // Quatro perfis com PIN próprio (criados/trocados com o PIN do setor de compras, config.admin_pin, como nos outros sistemas):
-//   palco    — duas abas, cada uma com cota semanal própria (recarregam sábado 8h):
+//   palco    — duas abas, cada uma com cota semanal própria (recarregam sábado 3h30):
 //              Sorteio       — links Vip Premium grátis (config.lu_cota_palco, padrão 25)
 //              Colaboradores — links com taxa de serviço, para os funcionários do palco (config.lu_cota_colab, padrão 15)
 //   hugo     — Coordenador Comercial: envia links Vip Premium (R$ 0) e Taxa de serviço, sem cota;
@@ -9,8 +9,8 @@
 //   admin    — painel: base geral, histórico por pessoa, links próprios (origem "admin"), alertas, cadastro manual, exportação; entra em todas as telas
 // Regras da semana (horário da Bahia, UTC-3):
 //   - toda cortesia vale só para o PRÓXIMO Luau (sexta); uma lista por semana
-//   - link do Hugo vence sábado 5h; link do palco vence sábado 8h
-//   - sábado 8h o Luau fecha: quem não teve presença vira "não compareceu", todo mundo da lista vira INATIVO,
+//   - link do Hugo vence sábado 3h30; link do palco vence sábado 3h30
+//   - sábado 3h30 o Luau fecha: quem não teve presença vira "não compareceu", todo mundo da lista vira INATIVO,
 //     a cota do palco recarrega e abre a lista do próximo Luau (feito "por demanda", na primeira chamada depois da hora)
 //   - pessoa INATIVA só volta a ativar entrando por um novo link (o documento puxa os dados)
 //   - 05/11/2026: o número de destino do link é opcional (sem número, o link é só copiado); com número, o cadastro com outro telefone fica marcado "divergente"
@@ -25,6 +25,7 @@
 //     O documento continua sendo conferido fisicamente.
 //   - 09/12/2026: o PIN do Coordenador Comercial também abre a portaria (botão "Abrir a portaria" na tela dele).
 //   - 09/12/2026: terceiro tipo "camarote" (Vip Camarote): grátis, libera direto no QR. Só Coordenador Comercial e administrativo geram (o palco não).
+//   - 09/12/2026: o Luau encerra sábado 3:30 (antes era 8h): links vencem, a portaria fecha a lista e abre a semana seguinte.
 //   - 09/12/2026: a Taxa de serviço é o open bar (22h às 23:30). Depois do horário config.lu_taxa_ate (padrão 23:30) da noite do Luau,
 //     a Taxa de serviço libera direto, sem cobrança (taxa_recebida = false, log com sem_taxa).
 
@@ -50,6 +51,7 @@ const COTA_PADRAO = 25;
 const COTA_COLAB_PADRAO = 15;
 const ALFABETO = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const FUSO_MS = 3 * 3600 * 1000; // Bahia = UTC-3, sem horário de verão
+const FECHA_MIN = 3 * 60 + 30; // sábado 3:30 (Bahia): o Luau encerra e abre a lista da semana seguinte
 
 // Taxa vigente, lida uma vez por chamada (config.lu_taxa_normal; padrão R$ 50)
 let TAXA = TAXA_PADRAO;
@@ -127,24 +129,25 @@ function gerarToken(tamanho = 8): string {
 function fmtData(iso: string): string { return iso.slice(8, 10) + "/" + iso.slice(5, 7) + "/" + iso.slice(0, 4); }
 
 // ------------------------------------------------------- semana do Luau ---
-// Luau "da vez": a sexta cuja semana ainda não fechou. A semana vai de sábado 8h até o sábado seguinte 8h.
+// Luau "da vez": a sexta cuja semana ainda não fechou. A semana vai de sábado 3h30 até o sábado seguinte 3h30.
 function luauAtual(): string {
   const t = new Date(Date.now() - FUSO_MS); // relógio da Bahia lido como UTC
   const dow = t.getUTCDay();
   const d = new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth(), t.getUTCDate()));
-  if (dow === 6 && t.getUTCHours() < 8) { d.setUTCDate(d.getUTCDate() - 1); return isoDia(d); }
+  if (dow === 6 && t.getUTCHours() * 60 + t.getUTCMinutes() < FECHA_MIN) { d.setUTCDate(d.getUTCDate() - 1); return isoDia(d); }
   d.setUTCDate(d.getUTCDate() + ((5 - dow + 7) % 7));
   return isoDia(d);
 }
 // Sábado depois do Luau, na hora dada (Bahia) → instante em UTC
-function sabadoAs(luau: string, hora: number): string {
+function sabadoAs(luau: string, hora: number, minuto = 0): string {
   const d = new Date(luau + "T00:00:00Z");
   d.setUTCDate(d.getUTCDate() + 1);
-  d.setUTCHours(hora);
+  d.setUTCHours(hora, minuto);
   return new Date(d.getTime() + FUSO_MS).toISOString();
 }
-const expiraHugo = (luau: string) => sabadoAs(luau, 5);
-const expiraPalco = (luau: string) => sabadoAs(luau, 8);
+// 09/12/2026: o Luau encerra sábado 3:30 — todos os links vencem nessa hora e a semana seguinte abre
+const expiraHugo = (luau: string) => sabadoAs(luau, 3, 30);
+const expiraPalco = (luau: string) => sabadoAs(luau, 3, 30);
 
 async function garantirLuau(data: string): Promise<Luau> {
   const { data: l } = await db.from("lu_luaus").select("*").eq("data", data).maybeSingle();
@@ -318,8 +321,8 @@ Deno.serve(async (req: Request) => {
     TAXA = taxa;
     TAXA_ATE = ate;
     const agora = new Date().toISOString();
-    // Depois de um fechamento manual, nada entra nem sai da lista até a próxima semana abrir (sábado 8h)
-    const FECHADO = luau.status !== "aberto" ? json({ erro: "O Luau de " + fmtData(luau.data) + " já foi fechado. A lista da próxima semana abre sábado às 8h." }, 400) : null;
+    // Depois de um fechamento manual, nada entra nem sai da lista até a próxima semana abrir (sábado 3h30)
+    const FECHADO = luau.status !== "aberto" ? json({ erro: "O Luau de " + fmtData(luau.data) + " já foi fechado. A lista da próxima semana abre sábado às 3h30." }, 400) : null;
 
     // ================================================================ públicas ===
     if (p === "/api/estado" && req.method === "GET") {
@@ -505,7 +508,7 @@ Deno.serve(async (req: Request) => {
       if (erro) return json({ erro }, 400);
       const cota = aba === "colab" ? await cotaColab() : await cotaPalco();
       const { count } = await db.from("lu_links").select("id", { count: "exact", head: true }).eq("luau_id", luau.id).eq("origem", "palco").eq("tipo", tipo);
-      if ((count || 0) >= cota) return json({ erro: "A cota " + (aba === "colab" ? "dos colaboradores" : "do sorteio") + " desta semana acabou (" + cota + " links). Recarrega sábado às 8h." }, 400);
+      if ((count || 0) >= cota) return json({ erro: "A cota " + (aba === "colab" ? "dos colaboradores" : "do sorteio") + " desta semana acabou (" + cota + " links). Recarrega sábado às 3h30." }, 400);
       if (telefone) {
         const { data: repetido } = await db.from("lu_links").select("id").eq("luau_id", luau.id).eq("telefone_destino", telefone).is("usado_em", null).gt("expira_em", agora).maybeSingle();
         if (repetido) return json({ erro: "Esse número já recebeu um link esta semana que ainda não foi usado." }, 400);
@@ -665,7 +668,7 @@ Deno.serve(async (req: Request) => {
       return json({ luau: (l as Luau).data, status: (l as Luau).status, resumo: resumoLista(lista), lista });
     }
 
-    // Links do próprio administrativo (origem "admin"; vencem sábado 5h como os do Hugo)
+    // Links do próprio administrativo (origem "admin"; vencem sábado 3h30 como os do Hugo)
     if (p === "/api/admin/enviar" && req.method === "POST") {
       if (FECHADO) return FECHADO;
       const tipo = String(body.tipo || "");
@@ -769,7 +772,7 @@ Deno.serve(async (req: Request) => {
       return json({ ok: true });
     }
 
-    // Fechar o Luau da semana na mão (antes do sábado 8h) — abre o próximo automaticamente
+    // Fechar o Luau da semana na mão (antes do sábado 3h30) — abre o próximo automaticamente
     if (p === "/api/admin/fechar" && req.method === "POST") {
       if (luau.status !== "aberto") return json({ erro: "Este Luau já está fechado." }, 400);
       await fecharLuau(luau, perfil);
