@@ -76,14 +76,15 @@ async function api(rota, opts = {}) {
 // --- PIN: tela de entrada de cada perfil. O PIN fica salvo no aparelho depois do primeiro acesso. ---
 // usar(perfil, aoEntrar): mostra a tela de PIN até conseguir carregar; o admin também pode entrar em qualquer tela.
 function telaPin(perfil, aoEntrar, opcoes = {}) {
-  const nomes = perfil === "admin" ? ["admin"] : [perfil, "admin"];
+  // A portaria também aceita o PIN do Coordenador Comercial
+  const nomes = perfil === "admin" ? ["admin"] : perfil === "portaria" ? ["portaria", "hugo", "admin"] : [perfil, "admin"];
   const guardado = nomes.map((n) => ({ perfil: n, pin: localStorage.getItem("lu_pin_" + n) })).find((x) => x.pin);
   const el = document.createElement("div");
   el.className = "pin-tela";
   el.innerHTML = `
     <div class="cartao">
       <h2>${esc(opcoes.titulo || NOMES_PERFIL[perfil])}</h2>
-      <p class="pequeno">${esc(opcoes.texto || "Digite o PIN do " + NOMES_PERFIL[perfil] + (perfil !== "admin" ? " (o PIN administrativo também entra)." : "."))}</p>
+      <p class="pequeno">${esc(opcoes.texto || "Digite o PIN do " + NOMES_PERFIL[perfil] + (perfil === "portaria" ? " (o PIN do Coordenador Comercial e o administrativo também entram)." : perfil !== "admin" ? " (o PIN administrativo também entra)." : "."))}</p>
       <label>PIN</label>
       <input id="pinCampo" type="password" inputmode="numeric" autocomplete="off" placeholder="••••">
       <div id="pinErro" class="aviso erro oculto"></div>

@@ -30,6 +30,7 @@ function render() {
   const premium = e.links.filter((l) => l.tipo === "premium").length, normal = e.links.length - premium;
   const tel = $("#tel") ? $("#tel").value : "", nota = $("#nota") ? $("#nota").value : "";
   $("main").innerHTML = `
+    <a class="botao amarelo largo ler-qr nao-imprime" href="portaria.html">Abrir a portaria (ler QR e liberar entrada)</a>
     <div class="cards">
       <div class="card"><div class="n">${e.gerados}</div><div class="r">links gerados esta semana</div></div>
       <div class="card"><div class="n">${e.usados}</div><div class="r">cadastros concluídos</div></div>

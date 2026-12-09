@@ -23,6 +23,7 @@
 //     A pessoa salva o ingresso (imagem/PDF), reabre pelo link ou recupera com documento + nascimento (/api/ingresso).
 //     Portaria lê o QR (/api/portaria/qr): Vip Premium libera na hora; Taxa de serviço só depois do "Pagamento realizado, liberar".
 //     O documento continua sendo conferido fisicamente.
+//   - 09/12/2026: o PIN do Coordenador Comercial também abre a portaria (botão "Abrir a portaria" na tela dele).
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
@@ -441,6 +442,8 @@ Deno.serve(async (req: Request) => {
     if (!perfil) return json({ erro: "PIN inválido." }, 401);
     const body: Record<string, unknown> = req.method === "POST" ? await req.json().catch(() => ({})) : {};
     const podeTela = (tela: string) => perfil === tela || perfil === "admin";
+    // 09/12/2026: o Coordenador Comercial também opera a portaria (com o próprio PIN; fica registrado como "hugo")
+    const podePortaria = podeTela("portaria") || perfil === "hugo";
 
     // Situação de um link (a tela do QR Code consulta enquanto a pessoa se cadastra)
     mm = p.match(/^\/api\/situacao\/([A-Za-z0-9]{6,12})$/);
@@ -530,13 +533,13 @@ Deno.serve(async (req: Request) => {
 
     // --------------------------------------------------------- portaria ---
     if (p === "/api/portaria/lista" && req.method === "GET") {
-      if (!podeTela("portaria")) return json({ erro: "Só a portaria entra aqui." }, 403);
+      if (!podePortaria) return json({ erro: "Só a portaria entra aqui." }, 403);
       const lista = await listaDoLuau(luau);
       return json({ luau: luau.data, luau_fmt: fmtData(luau.data), taxa: TAXA, resumo: resumoLista(lista), lista: lista.map((c) => ({ id: c.id, nome: c.nome, nome_busca: c.nome_busca, nascimento: c.nascimento, documento: c.documento, tipo: c.tipo, tipo_nome: c.tipo_nome, taxa: c.taxa, status: c.status, liberado_em: c.liberado_em, liberado_por: c.liberado_por, taxa_recebida: c.taxa_recebida })) });
     }
     if (p === "/api/portaria/liberar" && req.method === "POST") {
       if (FECHADO) return FECHADO;
-      if (!podeTela("portaria")) return json({ erro: "Só a portaria entra aqui." }, 403);
+      if (!podePortaria) return json({ erro: "Só a portaria entra aqui." }, 403);
       if (!uuidOk(body.cadastro_id)) return json({ erro: "Cadastro não informado." }, 400);
       const { data: c } = await db.from("lu_cadastros").select("*").eq("id", String(body.cadastro_id)).eq("luau_id", luau.id).maybeSingle();
       if (!c) return json({ erro: "Esse nome não está na lista deste Luau." }, 404);
@@ -554,7 +557,7 @@ Deno.serve(async (req: Request) => {
     // Leitura do QR do ingresso. Vip Premium libera na hora; Taxa de serviço espera o "Pagamento realizado, liberar".
     // Sempre devolve os dados para o porteiro conferir o documento (o QR pode estar com outra pessoa).
     if (p === "/api/portaria/qr" && req.method === "POST") {
-      if (!podeTela("portaria")) return json({ erro: "Só a portaria entra aqui." }, 403);
+      if (!podePortaria) return json({ erro: "Só a portaria entra aqui." }, 403);
       const lido = String(body.codigo || "").trim().toUpperCase();
       const codigo = lido.replace(/^LUAU-TOA:/, "");
       if (!/^[A-Z0-9]{16}$/.test(codigo)) return json({ resultado: "invalido", mensagem: "Este QR não é um ingresso do Luau." });
@@ -582,7 +585,7 @@ Deno.serve(async (req: Request) => {
     }
     // Desfazer não apaga: volta para aguardando com rastro de quem desfez
     if (p === "/api/portaria/desfazer" && req.method === "POST") {
-      if (!podeTela("portaria")) return json({ erro: "Só a portaria entra aqui." }, 403);
+      if (!podePortaria) return json({ erro: "Só a portaria entra aqui." }, 403);
       if (!uuidOk(body.cadastro_id)) return json({ erro: "Cadastro não informado." }, 400);
       const { data } = await db.from("lu_cadastros").update({ status: "aguardando", taxa_recebida: false, desfeito_em: agora, desfeito_por: perfil }).eq("id", String(body.cadastro_id)).eq("luau_id", luau.id).eq("status", "presente").select("id");
       if (!data || !data.length) return json({ erro: "Nada para desfazer." }, 400);
