@@ -604,7 +604,7 @@ Deno.serve(async (req: Request) => {
       if (!dataOk(nascimento) || nascimento >= ed.data || nascimento < "1900-01-01") return json({ erro: "Data de nascimento inválida." }, 400);
       const observacao = limpa(body.observacao, 200) || null;
       const aba = abaDe(ev, lk);
-      if ((aba ? aba.pede_obs : lk.origem !== "palco") && !observacao) return json({ erro: "Escreva por que você tem acesso à cortesia (ex.: sua profissão ou parceria)." }, 400);
+      if ((aba ? aba.pede_obs : lk.origem !== "palco") && !observacao) return json({ erro: "Escreva como você recebeu este convite de cortesia." }, 400);
 
       // Pessoa: pelo documento; se não achar, por telefone + nascimento (mesma pessoa com o outro documento)
       let pes = ((await pessoaPorDoc(doc)).data as Pessoa | null) || null;

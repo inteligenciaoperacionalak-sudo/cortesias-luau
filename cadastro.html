@@ -67,8 +67,8 @@ function passo2() {
       <input id="tel" type="tel" inputmode="numeric" value="${esc(d.telefone ? fmtTel(d.telefone) : "")}" placeholder="(73) 99999-9999">
       <label>Data de nascimento</label>
       <input id="nasc" type="date" value="${esc(d.nascimento || "")}" min="1900-01-01" max="${new Date().toISOString().slice(0, 10)}">
-      ${link.pede_observacao ? `<label>Por que você tem acesso à cortesia? (obrigatório)</label>
-      <textarea id="obs" maxlength="200" placeholder="Ex.: sou guia de turismo da agência X / parceiro hotel Y"></textarea>` : ""}
+      ${link.pede_observacao ? `<label>Como você recebeu este convite de cortesia? (obrigatório)</label>
+      <textarea id="obs" maxlength="200" placeholder="Ex.: pelo guia de turismo da agência X / pelo hotel parceiro Y"></textarea>` : ""}
       <div id="erro" class="aviso erro oculto"></div>
       <button class="botao largo amarelo" id="concluir" style="margin-top:12px">Concluir cadastro</button>
       <p class="centro pequeno" style="margin-top:10px"><a href="#" id="voltar">corrigir o documento</a></p>
@@ -79,6 +79,7 @@ function passo2() {
     const erro = $("#erro"); erro.classList.add("oculto");
     $("#concluir").disabled = true;
     try {
+      if ($("#obs") && !$("#obs").value.trim()) throw new Error("Escreva como você recebeu este convite de cortesia.");
       const r = await api("/link/" + token + "/cadastro", { method: "POST", body: { documento: d.documento, nome: $("#nome").value, telefone: $("#tel").value, nascimento: $("#nasc").value, observacao: $("#obs") ? $("#obs").value : "" } });
       concluido(r, $("#tel").value);
     } catch (e) { erro.textContent = e.message; erro.classList.remove("oculto"); $("#concluir").disabled = false; }

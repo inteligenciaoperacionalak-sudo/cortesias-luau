@@ -58,7 +58,7 @@ function render() {
     </div>
     <div class="cartao">
       <h2>Enviar ${esc(a.rotulo)} ${seloTipo(a)}</h2>
-      <p class="pequeno">Para o ${esc(ev.nome)} de <b>${esc(ev.dia)} ${esc(ev.edicao_fmt)}</b>, com ${beneficio}. Cada link (ou QR Code) vale uma vez.${a.pede_obs ? " No cadastro a pessoa escreve por que tem acesso à cortesia." : ""}</p>
+      <p class="pequeno">Para o ${esc(ev.nome)} de <b>${esc(ev.dia)} ${esc(ev.edicao_fmt)}</b>, com ${beneficio}. Cada link (ou QR Code) vale uma vez.${a.pede_obs ? " No cadastro a pessoa responde como recebeu o convite." : ""}</p>
       <label>WhatsApp da pessoa (opcional — só para abrir a mensagem pronta)</label>
       <input id="tel" type="tel" inputmode="numeric" placeholder="(73) 99999-9999" ${pode ? "" : "disabled"}>
       <label>Anotação (opcional — ex.: nome, função, parceiro)</label>
