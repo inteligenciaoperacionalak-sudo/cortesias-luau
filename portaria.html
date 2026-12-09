@@ -5,6 +5,19 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Portaria · Cortesias do Luau</title>
 <link rel="stylesheet" href="comum.css">
+<style>
+.so-imprime{display:none}
+@media print{
+  .so-imprime{display:block}
+  #lista,.cartao>p{display:none!important}
+  .tab-impressao{width:100%;border-collapse:collapse;font-size:11px}
+  .tab-impressao th,.tab-impressao td{border:1px solid #999;padding:4px 5px;text-align:left;vertical-align:top}
+  .tab-impressao th{background:#eee}
+  .tab-impressao tr{break-inside:avoid}
+  .tab-impressao .caixa{width:46px;text-align:center}
+  h2.imp{font-size:16px;margin:0 0 4px}
+}
+</style>
 </head>
 <body>
 <header class="topo"></header>
@@ -12,11 +25,16 @@
 <main></main>
 <script src="comum.js"></script>
 <script src="jsqr.js"></script>
+<script src="xlsx.js"></script>
 <script>
 montarTopo("Portaria", "");
 let estado = null, busca = "", filtro = "";
 
-async function carregar() { estado = await api("/portaria/lista"); render(); }
+async function carregar() {
+  estado = await api("/portaria/lista");
+  estado.lista.sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR", { sensitivity: "base" }));
+  render();
+}
 function render() {
   const e = estado, r = e.resumo;
   $("#topoSub").textContent = "Luau de sexta " + e.luau_fmt;
@@ -30,9 +48,10 @@ function render() {
       <div class="card"><div class="n">${moeda(r.taxa_recebida)}</div><div class="r">R$ ${e.taxa} recebidos (${r.presentes_normal} × ${e.taxa})</div></div>
     </div>
     <div class="cartao">
-      <div class="ferramentas"><input id="busca" placeholder="Buscar pelo nome…" value="${esc(busca)}" autocomplete="off"><button class="botao leve pequeno" id="atualizar">Atualizar</button></div>
+      <div class="ferramentas"><input id="busca" placeholder="Buscar pelo nome…" value="${esc(busca)}" autocomplete="off"><button class="botao leve pequeno" id="atualizar">Atualizar</button><button class="botao leve pequeno" id="imprimir">Imprimir lista</button><button class="botao leve pequeno" id="exportar">Exportar Excel</button></div>
       <p class="pequeno">Peça o documento, confira <b>nome, data de nascimento e número</b> e só então libere. Taxa de serviço: receba os R$ ${e.taxa} antes de liberar. Não existe liberar sem clicar.</p>
       <ul class="lista" id="lista"></ul>
+      <div class="so-imprime" id="impressao"></div>
     </div>
     <p class="centro pequeno nao-imprime"><a href="index.html">voltar</a> · <a href="#" id="sair">sair deste aparelho</a></p>`;
   $$("[data-f]").forEach((c) => c.onclick = () => { filtro = c.dataset.f; render(); });
@@ -40,6 +59,8 @@ function render() {
   $("#busca").focus();
   $("#atualizar").onclick = carregar;
   $("#lerQr").onclick = abrirLeitor;
+  $("#imprimir").onclick = imprimirLista;
+  $("#exportar").onclick = exportarLista;
   $("#sair").onclick = (ev) => { ev.preventDefault(); sair(); };
   renderLista();
 }
@@ -76,6 +97,30 @@ function renderLista() {
     try { await api("/portaria/desfazer", { method: "POST", body: { cadastro_id: b.dataset.desfazer } }); toast("Desfeito."); await carregar(); }
     catch (e) { toast(e.message, true); }
   });
+}
+// ---------------------------------------------- lista de papel (reserva) ---
+// Se o QR e o sistema falharem, a portaria usa a lista impressa: todo mundo, em ordem alfabética, com caixas para marcar.
+const situacaoTexto = (c) => c.status === "presente" ? "Entrou " + fmtHora(c.liberado_em) : c.status === "nao_compareceu" ? "Não compareceu" : "";
+async function listaAtualizada() {
+  try { await carregar(); return true; } catch (e) { toast("Não consegui atualizar a lista: " + e.message, true); return false; }
+}
+async function imprimirLista() {
+  if (!(await listaAtualizada())) return;
+  const e = estado, agora = new Date().toLocaleString("pt-BR", { timeZone: "America/Bahia", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  $("#impressao").innerHTML = `<h2 class="imp">Luau Tôa Tôa · sexta ${esc(e.luau_fmt)} · lista de cortesias</h2>
+    <p class="pequeno">Impresso em ${esc(agora)} · ${e.lista.length} nomes · Confira o documento. Taxa de serviço: receba R$ ${e.taxa} antes de deixar entrar.</p>
+    <table class="tab-impressao"><thead><tr><th>#</th><th>Nome</th><th>Tipo</th><th>Nascimento</th><th>Documento</th><th>Situação</th><th class="caixa">Pago</th><th class="caixa">Entrou</th></tr></thead><tbody>
+    ${e.lista.map((c, i) => `<tr><td>${i + 1}</td><td><b>${esc(c.nome)}</b></td><td>${c.tipo === "normal" ? "Taxa R$ " + c.taxa : "Vip Premium"}</td><td>${esc(fmtData(c.nascimento))}</td><td>${esc(c.documento ? c.documento.tipo + " " + fmtDoc(c.documento) : "")}</td><td>${esc(situacaoTexto(c))}</td><td class="caixa">${c.tipo === "normal" ? "☐" : "—"}</td><td class="caixa">☐</td></tr>`).join("")}
+    </tbody></table>`;
+  window.print();
+}
+async function exportarLista() {
+  if (!(await listaAtualizada())) return;
+  const e = estado;
+  gerarXlsx("portaria-luau-" + e.luau + ".xlsx", [{ nome: "Luau " + fmtData(e.luau).replace(/\//g, "-"), linhas: [
+    ["#", "Nome", "Tipo", "Taxa (R$)", "Nascimento", "Documento", "Número", "Situação", "Entrou às", "Taxa recebida"],
+    ...e.lista.map((c, i) => [i + 1, c.nome, c.tipo_nome, c.taxa, fmtData(c.nascimento), c.documento ? c.documento.tipo : "", c.documento ? fmtDoc(c.documento) : "", c.status === "presente" ? "Entrou" : c.status === "nao_compareceu" ? "Não compareceu" : "Aguardando", c.liberado_em ? fmtHora(c.liberado_em) : "", c.tipo === "normal" ? (c.taxa_recebida ? "Sim" : "Não") : ""]),
+  ] }]);
 }
 // ------------------------------------------------------------ leitor de QR ---
 // Câmera traseira; decodifica com o leitor nativo do navegador (Chrome/Android) ou com a jsQR (iPhone e demais).
