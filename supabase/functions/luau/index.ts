@@ -25,6 +25,8 @@
 //     O documento continua sendo conferido fisicamente.
 //   - 09/12/2026: o PIN do Coordenador Comercial também abre a portaria (botão "Abrir a portaria" na tela dele).
 //   - 09/12/2026: terceiro tipo "camarote" (Vip Camarote): grátis, libera direto no QR. Só Coordenador Comercial e administrativo geram (o palco não).
+//   - 09/12/2026: a Taxa de serviço é o open bar (22h às 23:30). Depois do horário config.lu_taxa_ate (padrão 23:30) da noite do Luau,
+//     a Taxa de serviço libera direto, sem cobrança (taxa_recebida = false, log com sem_taxa).
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
@@ -43,6 +45,7 @@ const CORS: Record<string, string> = {
 const PERFIS: Record<string, string> = { palco: "Palco", hugo: "Coordenador Comercial", portaria: "Portaria", admin: "Administrativo" };
 const TIPOS: Record<string, string> = { premium: "Vip Premium", normal: "Taxa de serviço", camarote: "Vip Camarote" };
 const TAXA_PADRAO = 50;
+const TAXA_ATE_PADRAO = "23:30"; // fim do open bar: depois disso a Taxa de serviço não é cobrada
 const COTA_PADRAO = 25;
 const COTA_COLAB_PADRAO = 15;
 const ALFABETO = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -50,6 +53,7 @@ const FUSO_MS = 3 * 3600 * 1000; // Bahia = UTC-3, sem horário de verão
 
 // Taxa vigente, lida uma vez por chamada (config.lu_taxa_normal; padrão R$ 50)
 let TAXA = TAXA_PADRAO;
+let TAXA_ATE = TAXA_ATE_PADRAO;
 
 type Luau = { id: string; data: string; status: string; aberto_em: string; fechado_em: string | null; fechado_por: string | null };
 type Pessoa = { id: string; cpf: string | null; rg: string | null; nome: string; nome_busca: string; telefone: string; nascimento: string; status: string; criado_em: string; atualizado_em: string };
@@ -72,6 +76,17 @@ async function taxaNormal(): Promise<number> {
   const v = Number(await getConfig("lu_taxa_normal"));
   return Number.isInteger(v) && v > 0 ? v : TAXA_PADRAO;
 }
+async function taxaAte(): Promise<string> {
+  const v = String(await getConfig("lu_taxa_ate") || "");
+  return /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : TAXA_ATE_PADRAO;
+}
+// Instante em que a cobrança da taxa acaba na noite do Luau (horário da Bahia). Horários antes das 8h contam como madrugada de sábado.
+function fimTaxa(luau: string): string {
+  const [h, m] = TAXA_ATE.split(":").map(Number);
+  const d = new Date(luau + "T00:00:00Z").getTime() + (h < 8 ? 24 : 0) * 3600e3 + h * 3600e3 + m * 60e3 + FUSO_MS;
+  return new Date(d).toISOString();
+}
+const cobraTaxa = (luau: string) => Date.now() < Date.parse(fimTaxa(luau));
 const hashPerfil = (perfil: string, pin: string) => sha256("luau:" + perfil + ":" + pin);
 const espera = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const uuidOk = (v: unknown) => /^[0-9a-f-]{36}$/.test(String(v || ""));
@@ -204,7 +219,7 @@ async function gerarLink(luau: Luau, origem: string, tipo: string, telefone: str
   return null;
 }
 function linkSaida(l: Link, luau: Luau) {
-  return { id: l.id, token: l.token, origem: l.origem, tipo: l.tipo, tipo_nome: TIPOS[l.tipo], taxa: l.tipo === "normal" ? TAXA : 0, telefone: l.telefone_destino, nota: l.nota, via_qr: !!l.via_qr, gerado_por: l.gerado_por, criado_em: l.criado_em, expira_em: l.expira_em, usado_em: l.usado_em, status: statusLink(l), luau: luau.data };
+  return { id: l.id, token: l.token, origem: l.origem, tipo: l.tipo, tipo_nome: TIPOS[l.tipo], taxa: l.tipo === "normal" ? TAXA : 0, taxa_ate: TAXA_ATE, telefone: l.telefone_destino, nota: l.nota, via_qr: !!l.via_qr, gerado_por: l.gerado_por, criado_em: l.criado_em, expira_em: l.expira_em, usado_em: l.usado_em, status: statusLink(l), luau: luau.data };
 }
 async function linksDoLuau(luau: Luau, origem?: string) {
   let q = db.from("lu_links").select("*").eq("luau_id", luau.id).order("criado_em", { ascending: false });
@@ -273,7 +288,7 @@ async function log(perfil: string, acao: string, detalhes: Record<string, unknow
 // Só a tela da portaria (com PIN) transforma o código em liberação.
 const novoCodigoEntrada = () => gerarToken(16);
 function ingressoDe(c: { tipo: string; taxa_valor?: number | null; entrada_token: string | null; status: string }, p: Pessoa, luau: Luau) {
-  return { codigo: c.entrada_token, nome: p.nome, tipo: c.tipo, tipo_nome: TIPOS[c.tipo], taxa: taxaDe(c), luau: luau.data, luau_fmt: fmtData(luau.data), documento: docDe(p), status: c.status };
+  return { codigo: c.entrada_token, nome: p.nome, tipo: c.tipo, tipo_nome: TIPOS[c.tipo], taxa: taxaDe(c), taxa_ate: TAXA_ATE, luau: luau.data, luau_fmt: fmtData(luau.data), documento: docDe(p), status: c.status };
 }
 // Ingresso de um cadastro, só se for do Luau da vez e ainda valer (aguardando ou já entrou)
 async function ingressoDoCadastro(cadastroId: string, luau: Luau) {
@@ -299,8 +314,9 @@ Deno.serve(async (req: Request) => {
     if (p === "") p = "/";
     if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
     if (!p.startsWith("/api/")) return json({ erro: "Rota não encontrada." }, 404);
-    const [luau, taxa] = await Promise.all([tick(), taxaNormal()]);
+    const [luau, taxa, ate] = await Promise.all([tick(), taxaNormal(), taxaAte()]);
     TAXA = taxa;
+    TAXA_ATE = ate;
     const agora = new Date().toISOString();
     // Depois de um fechamento manual, nada entra nem sai da lista até a próxima semana abrir (sábado 8h)
     const FECHADO = luau.status !== "aberto" ? json({ erro: "O Luau de " + fmtData(luau.data) + " já foi fechado. A lista da próxima semana abre sábado às 8h." }, 400) : null;
@@ -310,7 +326,7 @@ Deno.serve(async (req: Request) => {
       const [empresa, ...pins] = await Promise.all([getConfig("empresa"), ...Object.keys(PERFIS).map((k) => getConfig("lu_pin_" + k))]);
       const perfis: Record<string, unknown> = {};
       Object.keys(PERFIS).forEach((k, i) => perfis[k] = { nome: PERFIS[k], temPin: !!pins[i] });
-      return json({ empresa: empresa || "", luau: luau.data, taxa: TAXA, perfis });
+      return json({ empresa: empresa || "", luau: luau.data, taxa: TAXA, taxa_ate: TAXA_ATE, perfis });
     }
 
     // Criar ou trocar o PIN de um perfil. Exige o PIN do setor de compras.
@@ -343,7 +359,7 @@ Deno.serve(async (req: Request) => {
       const empresa = await getConfig("empresa");
       // Link já usado: reabrir mostra o ingresso (enquanto valer para o Luau da vez)
       const ingresso = st === "usado" && lk.cadastro_id ? await ingressoDoCadastro(lk.cadastro_id, luau) : null;
-      return json({ empresa: empresa || "", status: st, origem: lk.origem, tipo: lk.tipo, tipo_nome: TIPOS[lk.tipo], taxa: lk.tipo === "normal" ? TAXA : 0, luau: (lu as Luau).data, luau_fmt: fmtData((lu as Luau).data), pede_observacao: lk.origem !== "palco", ingresso });
+      return json({ empresa: empresa || "", status: st, origem: lk.origem, tipo: lk.tipo, tipo_nome: TIPOS[lk.tipo], taxa: lk.tipo === "normal" ? TAXA : 0, taxa_ate: TAXA_ATE, luau: (lu as Luau).data, luau_fmt: fmtData((lu as Luau).data), pede_observacao: lk.origem !== "palco", ingresso });
     }
 
     // Recuperar o ingresso pelo documento + data de nascimento (para quem não guardou o link ou cadastrou pelo QR do palco)
@@ -538,7 +554,7 @@ Deno.serve(async (req: Request) => {
     if (p === "/api/portaria/lista" && req.method === "GET") {
       if (!podePortaria) return json({ erro: "Só a portaria entra aqui." }, 403);
       const lista = await listaDoLuau(luau);
-      return json({ luau: luau.data, luau_fmt: fmtData(luau.data), taxa: TAXA, resumo: resumoLista(lista), lista: lista.map((c) => ({ id: c.id, nome: c.nome, nome_busca: c.nome_busca, nascimento: c.nascimento, documento: c.documento, tipo: c.tipo, tipo_nome: c.tipo_nome, taxa: c.taxa, status: c.status, liberado_em: c.liberado_em, liberado_por: c.liberado_por, taxa_recebida: c.taxa_recebida })) });
+      return json({ luau: luau.data, luau_fmt: fmtData(luau.data), taxa: TAXA, taxa_ate: TAXA_ATE, fim_taxa: fimTaxa(luau.data), resumo: resumoLista(lista), lista: lista.map((c) => ({ id: c.id, nome: c.nome, nome_busca: c.nome_busca, nascimento: c.nascimento, documento: c.documento, tipo: c.tipo, tipo_nome: c.tipo_nome, taxa: c.taxa, status: c.status, liberado_em: c.liberado_em, liberado_por: c.liberado_por, taxa_recebida: c.taxa_recebida })) });
     }
     if (p === "/api/portaria/liberar" && req.method === "POST") {
       if (FECHADO) return FECHADO;
@@ -549,12 +565,13 @@ Deno.serve(async (req: Request) => {
       const cc = c as Cadastro;
       if (cc.status === "presente") return json({ erro: "Já entrou às " + new Date(cc.liberado_em!).toLocaleTimeString("pt-BR", { timeZone: "America/Bahia", hour: "2-digit", minute: "2-digit" }) + "." }, 400);
       if (cc.status !== "aguardando") return json({ erro: "Este cadastro não está liberável (" + cc.status + ")." }, 400);
-      const taxa = cc.tipo === "normal";
+      const semTaxa = cc.tipo === "normal" && !cobraTaxa(luau.data); // depois do fim do open bar: entra sem pagar
+      const taxa = cc.tipo === "normal" && !semTaxa;
       if (taxa && !body.taxa_recebida) return json({ erro: "Taxa de serviço: confirme que recebeu os R$ " + taxaDe(cc) + " antes de liberar." }, 400);
       const { data: feito } = await db.from("lu_cadastros").update({ status: "presente", liberado_em: agora, liberado_por: perfil, taxa_recebida: taxa, desfeito_em: null, desfeito_por: null }).eq("id", cc.id).eq("status", "aguardando").select("id");
       if (!feito || !feito.length) return json({ erro: "Este cadastro acabou de ser liberado em outro aparelho." }, 400);
-      await log(perfil, "liberar", { cadastro_id: cc.id, tipo: cc.tipo, taxa_recebida: taxa, via: body.via === "qr" ? "qr" : "lista" });
-      return json({ ok: true, liberado_em: agora });
+      await log(perfil, "liberar", { cadastro_id: cc.id, tipo: cc.tipo, taxa_recebida: taxa, via: body.via === "qr" ? "qr" : "lista", sem_taxa: semTaxa });
+      return json({ ok: true, liberado_em: agora, sem_taxa: semTaxa });
     }
 
     // Leitura do QR do ingresso. Vip Premium libera na hora; Taxa de serviço espera o "Pagamento realizado, liberar".
@@ -577,14 +594,15 @@ Deno.serve(async (req: Request) => {
       if (cc.status === "presente") return json({ resultado: "ja_entrou", mensagem: "Já entrou às " + horaBahia(cc.liberado_em!) + ".", liberado_em: cc.liberado_em, ...dados });
       if (cc.status !== "aguardando") return json({ resultado: "cancelado", mensagem: cc.status === "removido" ? "Cortesia cancelada pelo administrativo." : "Cortesia não vale mais (" + cc.status + ").", ...dados });
       if (FECHADO) return FECHADO;
-      if (cc.tipo === "normal") {
+      const semTaxa = cc.tipo === "normal" && !cobraTaxa(luau.data);
+      if (cc.tipo === "normal" && !semTaxa) {
         await log(perfil, "qr_lido", { cadastro_id: cc.id, tipo: cc.tipo });
         return json({ resultado: "pagamento", mensagem: "Receber R$ " + taxaDe(cc) + " de taxa de serviço.", ...dados });
       }
       const { data: feito } = await db.from("lu_cadastros").update({ status: "presente", liberado_em: agora, liberado_por: perfil, taxa_recebida: false, desfeito_em: null, desfeito_por: null }).eq("id", cc.id).eq("status", "aguardando").select("id");
       if (!feito || !feito.length) return json({ resultado: "ja_entrou", mensagem: "Acabou de ser liberado em outro aparelho.", ...dados });
-      await log(perfil, "liberar", { cadastro_id: cc.id, tipo: cc.tipo, taxa_recebida: false, via: "qr" });
-      return json({ resultado: "liberado", mensagem: "Liberado.", liberado_em: agora, ...dados });
+      await log(perfil, "liberar", { cadastro_id: cc.id, tipo: cc.tipo, taxa_recebida: false, via: "qr", sem_taxa: semTaxa });
+      return json({ resultado: "liberado", mensagem: semTaxa ? "Liberado sem taxa (depois das " + TAXA_ATE + ")." : "Liberado.", sem_taxa: semTaxa, liberado_em: agora, ...dados, taxa: semTaxa ? 0 : dados.taxa });
     }
     // Desfazer não apaga: volta para aguardando com rastro de quem desfez
     if (p === "/api/portaria/desfazer" && req.method === "POST") {
@@ -630,7 +648,7 @@ Deno.serve(async (req: Request) => {
         luausSaida.push({ id: l.id, data: l.data, status: l.status, fechado_em: l.fechado_em, total: cs.length, presentes: pres.length, nao_compareceu: cs.filter((c) => c.status === "nao_compareceu").length, premium: pres.filter((c) => c.tipo === "premium").length, normal: pres.filter((c) => c.tipo === "normal").length, camarote: pres.filter((c) => c.tipo === "camarote").length, taxa_recebida: pres.filter((c) => c.tipo === "normal" && c.taxa_recebida).reduce((s, c) => s + taxaDe(c), 0), palco: cs.filter((c) => c.origem === "palco").length, hugo: cs.filter((c) => c.origem === "hugo").length, admin: cs.filter((c) => c.origem === "admin").length });
       }
       return json({
-        luau: luau.data, luau_fmt: fmtData(luau.data), taxa: TAXA, cota_palco: cota, cota_colab: cotaC,
+        luau: luau.data, luau_fmt: fmtData(luau.data), taxa: TAXA, taxa_ate: TAXA_ATE, cota_palco: cota, cota_colab: cotaC,
         expira_hugo: expiraHugo(luau.data), expira_palco: expiraPalco(luau.data),
         lista: listaAtual, resumo: resumoLista(listaAtual), luaus: luausSaida, pessoas: base,
         links: ((links.data || []) as Link[]).map((l) => ({ ...linkSaida(l, luauPorId.get(l.luau_id) || luau) })),
@@ -737,7 +755,15 @@ Deno.serve(async (req: Request) => {
         if (!Number.isInteger(v) || v < 0 || v > 999) return json({ erro: "Cota inválida." }, 400);
         novas[chave] = v;
       }
-      if (!Object.keys(novas).length) return json({ erro: "Nenhuma cota informada." }, 400);
+      // Horário em que a Taxa de serviço deixa de ser cobrada (fim do open bar)
+      let novoAte: string | null = null;
+      if (body.taxa_ate !== undefined && body.taxa_ate !== "") {
+        novoAte = String(body.taxa_ate);
+        if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(novoAte)) return json({ erro: "Horário inválido. Use HH:MM, ex.: 23:30." }, 400);
+        await db.from("config").upsert({ chave: "lu_taxa_ate", valor: novoAte }, { onConflict: "chave" });
+        await log(perfil, "taxa_ate", { taxa_ate: novoAte });
+      }
+      if (!Object.keys(novas).length) return novoAte ? json({ ok: true }) : json({ erro: "Nenhuma cota informada." }, 400);
       for (const [chave, v] of Object.entries(novas)) await db.from("config").upsert({ chave, valor: String(v) }, { onConflict: "chave" });
       await log(perfil, "cota_palco", { sorteio: novas.lu_cota_palco ?? null, colaboradores: novas.lu_cota_colab ?? null });
       return json({ ok: true });

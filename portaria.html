@@ -34,7 +34,13 @@ async function carregar() {
   estado = await api("/portaria/lista");
   estado.lista.sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR", { sensitivity: "base" }));
   render();
+  // Na hora em que o open bar acaba, a lista troca sozinha os botões da Taxa de serviço para "liberar sem taxa"
+  clearTimeout(window._viraTaxa);
+  const falta = Date.parse(estado.fim_taxa) - Date.now();
+  if (falta > 0 && falta < 864e5) window._viraTaxa = setTimeout(() => { if ($("#lista")) render(); }, falta + 1000);
 }
+// Taxa de serviço só é cobrada até o fim do open bar (padrão 23:30)
+const cobraTaxa = () => !estado || !estado.fim_taxa || Date.now() < Date.parse(estado.fim_taxa);
 function render() {
   const e = estado, r = e.resumo;
   $("#topoSub").textContent = "Luau de sexta " + e.luau_fmt;
@@ -49,7 +55,7 @@ function render() {
     </div>
     <div class="cartao">
       <div class="ferramentas"><input id="busca" placeholder="Buscar pelo nome…" value="${esc(busca)}" autocomplete="off"><button class="botao leve pequeno" id="atualizar">Atualizar</button><button class="botao leve pequeno" id="imprimir">Imprimir lista</button><button class="botao leve pequeno" id="exportar">Exportar Excel</button></div>
-      <p class="pequeno">Peça o documento, confira <b>nome, data de nascimento e número</b> e só então libere. Taxa de serviço: receba os R$ ${e.taxa} antes de liberar. Não existe liberar sem clicar.</p>
+      <p class="pequeno">Peça o documento, confira <b>nome, data de nascimento e número</b> e só então libere. ${cobraTaxa() ? `Taxa de serviço: receba os R$ ${e.taxa} antes de liberar (open bar até ${esc(e.taxa_ate)}; <b>depois das ${esc(e.taxa_ate)} entra sem pagar</b>).` : `<b>Já passou das ${esc(e.taxa_ate)}: Taxa de serviço entra sem pagar.</b>`} Não existe liberar sem clicar.</p>
       <ul class="lista" id="lista"></ul>
       <div class="so-imprime" id="impressao"></div>
     </div>
@@ -78,17 +84,17 @@ function renderLista() {
         ${c.status === "nao_compareceu" ? `<div class="det">Não compareceu.</div>` : ""}
       </div>
       <div class="acoes">
-        ${c.status === "aguardando" ? (c.tipo === "normal"
+        ${c.status === "aguardando" ? (c.tipo === "normal" && cobraTaxa()
           ? `<button class="botao laranja" data-liberar="${c.id}" data-taxa="1">Recebi R$ ${c.taxa} · Liberar</button>`
-          : `<button class="botao verde" data-liberar="${c.id}">Liberar entrada</button>`) : ""}
+          : `<button class="botao verde" data-liberar="${c.id}">${c.tipo === "normal" ? "Liberar sem taxa (após " + esc(estado.taxa_ate) + ")" : "Liberar entrada"}</button>`) : ""}
         ${c.status === "presente" ? `<button class="botao leve pequeno" data-desfazer="${c.id}">Desfazer</button>` : ""}
       </div>
     </li>`).join("");
   $$("[data-liberar]").forEach((b) => b.onclick = async () => {
     b.disabled = true;
     try {
-      await api("/portaria/liberar", { method: "POST", body: { cadastro_id: b.dataset.liberar, taxa_recebida: !!b.dataset.taxa } });
-      toast("Liberado.");
+      const res = await api("/portaria/liberar", { method: "POST", body: { cadastro_id: b.dataset.liberar, taxa_recebida: !!b.dataset.taxa } });
+      toast(res.sem_taxa ? "Liberado sem taxa (depois das " + estado.taxa_ate + ")." : "Liberado.");
       await carregar();
     } catch (e) { toast(e.message, true); b.disabled = false; }
   });
@@ -108,7 +114,7 @@ async function imprimirLista() {
   if (!(await listaAtualizada())) return;
   const e = estado, agora = new Date().toLocaleString("pt-BR", { timeZone: "America/Bahia", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
   $("#impressao").innerHTML = `<h2 class="imp">Luau Tôa Tôa · sexta ${esc(e.luau_fmt)} · lista de cortesias</h2>
-    <p class="pequeno">Impresso em ${esc(agora)} · ${e.lista.length} nomes · Confira o documento. Taxa de serviço: receba R$ ${e.taxa} antes de deixar entrar.</p>
+    <p class="pequeno">Impresso em ${esc(agora)} · ${e.lista.length} nomes · Confira o documento. Taxa de serviço: receba R$ ${e.taxa} antes de deixar entrar, só até ${esc(e.taxa_ate)} (depois disso entra sem pagar).</p>
     <table class="tab-impressao"><thead><tr><th>#</th><th>Nome</th><th>Tipo</th><th>Nascimento</th><th>Documento</th><th>Situação</th><th class="caixa">Pago</th><th class="caixa">Entrou</th></tr></thead><tbody>
     ${e.lista.map((c, i) => `<tr><td>${i + 1}</td><td><b>${esc(c.nome)}</b></td><td>${c.tipo === "normal" ? "Taxa R$ " + c.taxa : esc(c.tipo_nome)}</td><td>${esc(fmtData(c.nascimento))}</td><td>${esc(c.documento ? c.documento.tipo + " " + fmtDoc(c.documento) : "")}</td><td>${esc(situacaoTexto(c))}</td><td class="caixa">${c.tipo === "normal" ? "☐" : "—"}</td><td class="caixa">☐</td></tr>`).join("")}
     </tbody></table>`;
@@ -201,7 +207,7 @@ async function processarQr(texto) {
   }
   if (r.resultado === "liberado") {
     bipar(true);
-    const el = telaResultado("verde", `<div class="grande">LIBERADO</div>${dadosPessoaQr(r)}<button class="botao branco" id="resOk">Ler próximo</button>`);
+    const el = telaResultado("verde", `<div class="grande">LIBERADO</div>${r.sem_taxa ? `<div class="det"><b>Taxa de serviço sem cobrança</b> (chegou depois das ${esc(estado ? estado.taxa_ate : "23:30")})</div>` : ""}${dadosPessoaQr(r)}<button class="botao branco" id="resOk">Ler próximo</button>`);
     $("#resOk", el).onclick = () => voltarALer(el); return;
   }
   if (r.resultado === "pagamento") {
@@ -212,9 +218,9 @@ async function processarQr(texto) {
     $("#resPagar", el).onclick = async () => {
       $("#resPagar", el).disabled = true;
       try {
-        await api("/portaria/liberar", { method: "POST", body: { cadastro_id: r.cadastro_id, taxa_recebida: true, via: "qr" } });
+        const lib = await api("/portaria/liberar", { method: "POST", body: { cadastro_id: r.cadastro_id, taxa_recebida: true, via: "qr" } });
         el.remove(); bipar(true);
-        const ok = telaResultado("verde", `<div class="grande">LIBERADO</div><div class="det">R$ ${esc(r.taxa)} recebidos</div>${dadosPessoaQr(r)}<button class="botao branco" id="resOk">Ler próximo</button>`);
+        const ok = telaResultado("verde", `<div class="grande">LIBERADO</div><div class="det">${lib.sem_taxa ? "Sem cobrança (passou do horário do open bar)" : "R$ " + esc(r.taxa) + " recebidos"}</div>${dadosPessoaQr(r)}<button class="botao branco" id="resOk">Ler próximo</button>`);
         $("#resOk", ok).onclick = () => voltarALer(ok);
       } catch (e) { toast(e.message, true); $("#resPagar", el).disabled = false; }
     };

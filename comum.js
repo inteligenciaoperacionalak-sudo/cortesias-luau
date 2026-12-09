@@ -156,7 +156,7 @@ function mensagemWhats(link) {
   const premium = link.tipo === "premium";
   const beneficio = gratis(link.tipo)
     ? "entrada 100% gratuita"
-    : "entrada pagando só R$ " + link.taxa + " de *taxa de serviço* (na portaria)";
+    : "entrada pagando só R$ " + link.taxa + " de *taxa de serviço* na portaria, com open bar até " + (link.taxa_ate || "23:30") + " (chegando depois das " + (link.taxa_ate || "23:30") + ", não paga a taxa)";
   // Palco: Vip Premium = sorteio; Taxa de serviço = colaborador do palco
   const origem = link.origem === "palco"
     ? (premium ? "Você foi sorteado(a) no palco e ganhou uma cortesia *Vip Premium*" : "Você ganhou uma cortesia de colaborador do palco")
@@ -264,7 +264,7 @@ const PREFIXO_QR = "LUAU-TOA:";
 function linkIngresso() { return new URL("ingresso.html", location.href).toString(); }
 function qrDoIngresso(g) { const q = qrcode(0, "M"); q.addData(PREFIXO_QR + g.codigo); q.make(); return q; }
 const COR = { marinho: "#1f2b6e", areia: "#f4e5bd", areiaClara: "#fbf5e3", amarelo: "#f1c24f", laranja: "#e8872b", texto: "#1a1f3a", suave: "#5b618a" };
-function textoBeneficio(g) { return g.tipo === "camarote" ? "Entrada 100% gratuita · acesso ao camarote" : gratis(g.tipo) ? "Entrada 100% gratuita" : "Pague R$ " + g.taxa + " de taxa de serviço na portaria"; }
+function textoBeneficio(g) { return g.tipo === "camarote" ? "Entrada 100% gratuita · acesso ao camarote" : gratis(g.tipo) ? "Entrada 100% gratuita" : "Taxa de serviço R$ " + g.taxa + " na portaria (open bar até " + (g.taxa_ate || "23:30") + "). Chegando depois das " + (g.taxa_ate || "23:30") + ", não paga."; }
 const nomeArquivoIngresso = (g, ext) => "ingresso-luau-" + g.luau.slice(8, 10) + "-" + g.luau.slice(5, 7) + "-" + g.nome.split(" ")[0].normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase() + "." + ext;
 
 // HTML do ingresso na tela + botões. Depois de inserir na página, chame ligarIngresso(g).

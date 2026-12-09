@@ -35,7 +35,7 @@ function render() {
     <div class="abas nao-imprime">
       ${[["lista", "Lista do Luau"], ["base", "Base geral"], ["links", "Links"], ["luaus", "Luaus"], ["registro", "Registro"]].map(([k, n]) => `<button class="${aba === k ? "ativa" : ""}" data-aba="${k}">${n}</button>`).join("")}
       <span style="flex:1"></span>
-      <button data-cota>Cotas do palco: ${D.cota_palco} sorteio · ${D.cota_colab} colab.</button>
+      <button data-cota>Ajustes: palco ${D.cota_palco} sorteio · ${D.cota_colab} colab. · taxa até ${esc(D.taxa_ate || "23:30")}</button>
       <button data-atualizar>Atualizar</button>
       <button data-sair>Sair</button>
     </div>
@@ -45,12 +45,13 @@ function render() {
   $("[data-atualizar]").onclick = carregar;
   $("[data-sair]").onclick = sair;
   $("[data-cota]").onclick = async () => {
-    const f = await modalForm("Cotas semanais do palco", [
+    const f = await modalForm("Ajustes", [
       { id: "cota", label: "Sorteio (Vip Premium) por semana", tipo: "number", valor: String(D.cota_palco), obrigatorio: true },
       { id: "colab", label: "Colaboradores (Taxa de serviço) por semana", tipo: "number", valor: String(D.cota_colab), obrigatorio: true },
+      { id: "ate", label: "Taxa de serviço cobrada até (fim do open bar)", tipo: "time", valor: D.taxa_ate || "23:30", obrigatorio: true },
     ]);
     if (!f) return;
-    try { await api("/admin/config", { method: "POST", body: { cota_palco: Number(f.cota), cota_colab: Number(f.colab) } }); toast("Cotas salvas."); await carregar(); } catch (e) { toast(e.message, true); }
+    try { await api("/admin/config", { method: "POST", body: { cota_palco: Number(f.cota), cota_colab: Number(f.colab), taxa_ate: f.ate } }); toast("Ajustes salvos."); await carregar(); } catch (e) { toast(e.message, true); }
   };
   ({ lista: renderLista, base: renderBase, links: renderLinks, luaus: renderLuaus, registro: renderRegistro })[aba]();
 }
@@ -262,7 +263,7 @@ function renderLuaus() {
 }
 
 // ------------------------------------------------------------------ Registro
-const ACAO_NOME = { cadastro: "Cadastro pelo link ou QR", link_palco: "Link do palco (sorteio)", link_palco_colab: "Link do palco (colaborador)",link_hugo: "Link comercial", link_admin: "Link do administrativo", liberar: "Liberação na portaria", qr_lido: "QR lido (aguardando pagamento)", recuperar_ingresso: "Ingresso recuperado",desfazer: "Liberação desfeita", fechar_luau: "Luau fechado", cadastro_manual: "Cadastro manual", remover_da_lista: "Removido da lista", editar_pessoa: "Pessoa editada", status_pessoa: "Status alterado", cota_palco: "Cota do palco" };
+const ACAO_NOME = { cadastro: "Cadastro pelo link ou QR", link_palco: "Link do palco (sorteio)", link_palco_colab: "Link do palco (colaborador)",link_hugo: "Link comercial", link_admin: "Link do administrativo", liberar: "Liberação na portaria", qr_lido: "QR lido (aguardando pagamento)", taxa_ate: "Horário do open bar alterado", recuperar_ingresso: "Ingresso recuperado",desfazer: "Liberação desfeita", fechar_luau: "Luau fechado", cadastro_manual: "Cadastro manual", remover_da_lista: "Removido da lista", editar_pessoa: "Pessoa editada", status_pessoa: "Status alterado", cota_palco: "Cota do palco" };
 function renderRegistro() {
   $("#conteudo").innerHTML = `
     <div class="cartao">
