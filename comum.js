@@ -265,6 +265,7 @@ function textoBeneficio(g) { return g.tipo === "premium" ? "Entrada 100% gratuit
 const nomeArquivoIngresso = (g, ext) => "ingresso-luau-" + g.luau.slice(8, 10) + "-" + g.luau.slice(5, 7) + "-" + g.nome.split(" ")[0].normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase() + "." + ext;
 
 // HTML do ingresso na tela + botões. Depois de inserir na página, chame ligarIngresso(g).
+const ehIphone = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 function cartaoIngresso(g) {
   return `<div class="ingresso">
       <div class="ing-topo">Luau Tôa Tôa · sexta ${esc(g.luau_fmt)}</div>
@@ -280,6 +281,7 @@ function cartaoIngresso(g) {
       <button class="botao" id="ingPdf">Baixar PDF</button>
       <button class="botao verde" id="ingWhats">Enviar para meu WhatsApp</button>
     </div>
+    ${ehIphone() ? `<div class="aviso" style="margin-top:10px"><b>No iPhone:</b> toque em <b>Salvar na galeria</b> e depois em <b>“Salvar Imagem”</b>. O ingresso vai para o app Fotos.<br>No PDF, toque no ícone de compartilhar e em <b>“Salvar em Arquivos”</b>.</div>` : ""}
     <p class="pequeno centro" style="margin-top:10px">Perdeu o ingresso? Ele pode ser recuperado em <a href="${esc(linkIngresso())}">${esc(linkIngresso().replace(/^https?:\/\//, ""))}</a> com o documento e a data de nascimento.</p>`;
 }
 // telefone: o WhatsApp digitado no cadastro (abre a conversa da pessoa com ela mesma). Sem ele, pergunta o número.
@@ -350,7 +352,7 @@ function salvarImagemIngresso(g) {
   imagemIngresso(g).toBlob(async (blob) => {
     const nome = nomeArquivoIngresso(g, "png");
     const arquivo = new File([blob], nome, { type: "image/png" });
-    const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    const ios = ehIphone();
     if (ios && navigator.canShare && navigator.canShare({ files: [arquivo] })) {
       try { await navigator.share({ files: [arquivo], title: "Ingresso Luau Tôa Tôa" }); return; } catch (e) { if (e && e.name === "AbortError") return; }
     }
