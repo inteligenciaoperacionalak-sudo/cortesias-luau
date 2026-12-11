@@ -435,3 +435,30 @@ function pdfIngresso(g) {
   for (let i = 0; i < pdf.length; i++) bytes[i] = pdf.charCodeAt(i) & 255;
   return new Blob([bytes], { type: "application/pdf" });
 }
+
+// Link fixo de uma pessoa (hugo.html, palco.html, portaria.html): mostra só os eventos em que o login dela está.
+// Um evento só: entra direto, como antes. Vários: ela escolhe. Se a consulta falhar, cai no endereço de sempre.
+async function escolherEvento(baseEvento, baseUsuario, titulo) {
+  const ARQ = { painel: "painel.html", distribuir: "distribuir.html", portaria: "portaria.html" };
+  const destino = (slug, u) => `${ARQ[u.tela] || "distribuir.html"}?e=${encodeURIComponent(slug)}&u=${encodeURIComponent(u.codigo)}`;
+  const padrao = destino(baseEvento, { codigo: baseUsuario, tela: baseUsuario === "portaria" ? "portaria" : "distribuir" });
+  let pub;
+  try { sessionStorage.removeItem("ct_eventos"); pub = await eventosPublicos(); } catch (e) { location.replace(padrao); return; }
+  const base = pub.eventos.find((ev) => ev.slug === baseEvento);
+  const bu = base && base.usuarios.find((u) => u.codigo === baseUsuario);
+  const logins = new Set(bu && bu.login ? [bu.login] : pub.eventos.flatMap((ev) => ev.usuarios.filter((u) => u.codigo === baseUsuario && u.login).map((u) => u.login)));
+  const meus = [];
+  for (const ev of pub.eventos) {
+    const u = ev.usuarios.find((x) => (x.login && logins.has(x.login)) || (!x.login && ev.slug === baseEvento && x.codigo === baseUsuario));
+    if (u) meus.push({ ev, u });
+  }
+  if (meus.length <= 1) { location.replace(meus.length ? destino(meus[0].ev.slug, meus[0].u) : padrao); return; }
+  meus.sort((a, b) => (b.ev.acontecendo ? 1 : 0) - (a.ev.acontecendo ? 1 : 0) || String(a.ev.edicao).localeCompare(String(b.ev.edicao)));
+  montarTopo(titulo || "Cortesias", "Escolha o evento");
+  $("main").innerHTML = meus.map(({ ev, u }) => `
+    <a class="evento-cartao" style="display:block;text-decoration:none;color:inherit" href="${destino(ev.slug, u)}">
+      <h3>${esc(ev.nome)} ${ev.acontecendo ? `<span class="selo acontecendo">Acontecendo</span>` : ""}</h3>
+      <div class="pequeno"><b>${esc(ev.dia_longo)}, ${esc(ev.edicao_fmt)}</b> às ${esc(ev.inicio)}</div>
+      <div class="usuarios"><span class="botao">Entrar</span></div>
+    </a>`).join("");
+}

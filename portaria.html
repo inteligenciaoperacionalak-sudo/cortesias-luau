@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Portaria · Cortesias Tôa Tôa</title>
 <link rel="preconnect" href="https://wughmiprdbycsmkjsslj.supabase.co" crossorigin>
-<link rel="stylesheet" href="comum.css?v=20261209b">
+<link rel="stylesheet" href="comum.css?v=20261211a">
 <style>
 .so-imprime{display:none}
 @media print{
@@ -24,9 +24,9 @@
 <header class="topo"></header>
 <div class="faixa"></div>
 <main></main>
-<script src="comum.js?v=20261209b"></script>
-<script src="jsqr.js?v=20261209b"></script>
-<script src="xlsx.js?v=20261209b"></script>
+<script src="comum.js?v=20261211a"></script>
+<script src="jsqr.js?v=20261211a"></script>
+<script src="xlsx.js?v=20261211a"></script>
 <script>
 montarTopo("Portaria", "");
 let estado = null, busca = "", filtro = "";
@@ -241,7 +241,9 @@ async function processarQr(texto) {
   const el = telaResultado("vermelho", `<div class="grande">${titulo}</div><div class="det">${esc(r.mensagem || "")}</div>${r.nome ? dadosPessoaQr(r) : ""}<button class="botao branco" id="resOk">Ler de novo</button>`);
   $("#resOk", el).onclick = () => voltarALer(el);
 }
-telaPin(carregar, { titulo: "Portaria", precisa: (u) => u.portaria ? null : "Este usuário não opera a portaria deste evento." });
+// Link fixo da portaria (sem evento no endereço): mostra só os eventos ligados ao login da Portaria
+if (!PARAMS.get("e")) escolherEvento("luau", PARAMS.get("u") || "portaria", "Portaria");
+else telaPin(carregar, { titulo: "Portaria", precisa: (u) => u.portaria ? null : "Este usuário não opera a portaria deste evento." });
 </script>
 </body>
 </html>

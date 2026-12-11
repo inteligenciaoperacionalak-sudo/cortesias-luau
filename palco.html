@@ -3,9 +3,17 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Cortesias Tôa Tôa</title>
-<!-- Endereço antigo do Luau: agora a tela é a "Distribuir cortesias" do evento Luau (o PIN salvo continua valendo) -->
-<script>location.replace("distribuir.html?e=luau&u=palco");</script>
+<title>Palco · Cortesias Tôa Tôa</title>
+<link rel="preconnect" href="https://wughmiprdbycsmkjsslj.supabase.co" crossorigin>
+<link rel="stylesheet" href="comum.css?v=20261211a">
 </head>
-<body><p><a href="distribuir.html?e=luau&u=palco">Abrir</a></p></body>
+<body>
+<!-- Endereço fixo enviado à equipe: mostra só os eventos ligados a este login (um só: entra direto). -->
+<header class="topo"></header>
+<div class="faixa"></div>
+<main class="estreito"><div class="cartao"><p>Carregando…</p></div></main>
+<noscript><p><a href="distribuir.html?e=luau&u=palco">Abrir</a></p></noscript>
+<script src="comum.js?v=20261211a"></script>
+<script>escolherEvento("luau", "palco", "Palco");</script>
+</body>
 </html>
