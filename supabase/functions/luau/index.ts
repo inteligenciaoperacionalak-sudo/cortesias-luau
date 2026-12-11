@@ -672,7 +672,7 @@ Deno.serve(async (req: Request) => {
       const { data: ls } = quem.abas.length ? await db.from("lu_links").select("*").eq("luau_id", ed.id).eq("origem", quem.codigo).is("cancelado_em", null).order("criado_em", { ascending: false }) : { data: [] };
       const links = ((ls || []) as Link[]).map((l) => linkSaida(l, ev, ed.data));
       return json({
-        evento: info(), bloqueio: BLOQ,
+        evento: info(), bloqueio: BLOQ, pode_alterar: podeInativar(quem),
         usuario: { codigo: quem.codigo, nome: quem.nome, lista: quem.lista, portaria: quem.portaria, admin: quem.admin },
         abas: quem.abas.map((a) => {
           const t = tipoDe(ev, a.tipo), meus = links.filter((l) => l.aba === a.id);
@@ -714,6 +714,38 @@ Deno.serve(async (req: Request) => {
       return json({ ok: true });
     }
 
+    // Alterar a aba/tipo de um link (gerado errado). Se a pessoa já se cadastrou e ainda não entrou, ela muda de lista junto.
+    if (p === "/api/distribuir/alterar" && req.method === "POST") {
+      if (BLOQ) return json({ erro: BLOQ }, 400);
+      if (!podeInativar(quem)) return json({ erro: "Você não pode alterar links." }, 403);
+      if (!uuidOk(body.link_id)) return json({ erro: "Link não informado." }, 400);
+      const { data: l } = await db.from("lu_links").select("*").eq("id", String(body.link_id)).eq("luau_id", ed.id).maybeSingle();
+      if (!l) return json({ erro: "Link não encontrado nesta data." }, 404);
+      const lk = l as Link;
+      if (lk.origem !== quem.codigo && !quem.admin) return json({ erro: "Esse link não é seu." }, 403);
+      if (lk.cancelado_em) return json({ erro: "Esse link foi excluído." }, 400);
+      const dono = ev.usuarios.find((u) => u.codigo === lk.origem);
+      const nova = (dono?.abas || []).find((a) => a.id === String(body.aba || ""));
+      if (!nova) return json({ erro: "Escolha para qual tipo alterar." }, 400);
+      if (nova.id === lk.aba) return json({ ok: true });
+      if (nova.cota !== null) {
+        const { count } = await db.from("lu_links").select("id", { count: "exact", head: true }).eq("luau_id", ed.id).eq("origem", lk.origem).eq("aba", nova.id).is("cancelado_em", null);
+        if ((count || 0) >= nova.cota) return json({ erro: "A cota de " + nova.rotulo + " desta data acabou." }, 400);
+      }
+      const tNovo = tipoDe(ev, nova.tipo);
+      let nome: string | null = null;
+      if (lk.cadastro_id) {
+        const { data: mud } = await db.from("lu_cadastros").update({ tipo: nova.tipo, taxa_valor: tNovo.taxa }).eq("id", lk.cadastro_id).eq("status", "aguardando").select("pessoa_id");
+        if (!mud || !mud.length) return json({ erro: "Essa pessoa já entrou (ou foi inativada); não dá mais para alterar." }, 400);
+        const { data: pp } = await db.from("lu_pessoas").select("nome").eq("id", (mud[0] as { pessoa_id: string }).pessoa_id).maybeSingle();
+        if (pp) nome = (pp as { nome: string }).nome;
+      }
+      const deAba = abaDe(ev, lk);
+      await db.from("lu_links").update({ aba: nova.id, tipo: nova.tipo }).eq("id", lk.id);
+      await log(ev, quem.codigo, "alterar_link", { link_id: lk.id, de: deAba ? deAba.rotulo : tipoDe(ev, lk.tipo).nome, para: nova.rotulo, nome, telefone: lk.telefone_destino, nota: lk.nota });
+      return json({ ok: true, aba: nova.id });
+    }
+
     // Lista para consulta (resumida: sem documento, nascimento, telefone ou observação)
     if (p === "/api/lista" && req.method === "GET") {
       if (quem.lista === "nao" && !quem.admin) return json({ erro: "Você não tem acesso à lista." }, 403);
@@ -729,7 +761,7 @@ Deno.serve(async (req: Request) => {
     if (p.startsWith("/api/portaria/") && !quem.portaria) return json({ erro: "Você não opera a portaria deste evento." }, 403);
     if (p === "/api/portaria/lista" && req.method === "GET") {
       const lista = await listaDe(ev, ed);
-      return json({ evento: info(), bloqueio: BLOQ, pode_inativar: podeInativar(quem), resumo: resumoLista(ev, lista), lista: lista.map((c) => ({ id: c.id, nome: c.nome, nome_busca: c.nome_busca, nascimento: c.nascimento, documento: c.documento, tipo: c.tipo, tipo_nome: c.tipo_nome, cor: c.cor, taxa: c.taxa, so_open_bar: c.so_open_bar, status: c.status, liberado_em: c.liberado_em, liberado_por: c.liberado_por, liberado_por_nome: c.liberado_por_nome, taxa_recebida: c.taxa_recebida })) });
+      return json({ evento: info(), bloqueio: BLOQ, pode_inativar: podeInativar(quem), resumo: resumoLista(ev, lista), lista: lista.map((c) => ({ id: c.id, nome: c.nome, nome_busca: c.nome_busca, nascimento: c.nascimento, documento: c.documento, telefone: c.telefone, ...(podeInativar(quem) ? { origem_nome: c.origem_nome } : {}), tipo: c.tipo, tipo_nome: c.tipo_nome, cor: c.cor, taxa: c.taxa, so_open_bar: c.so_open_bar, status: c.status, liberado_em: c.liberado_em, liberado_por: c.liberado_por, liberado_por_nome: c.liberado_por_nome, taxa_recebida: c.taxa_recebida })) });
     }
     if (p === "/api/portaria/liberar" && req.method === "POST") {
       if (BLOQ) return json({ erro: BLOQ }, 400);

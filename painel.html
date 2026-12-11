@@ -84,7 +84,7 @@ function renderLista() {
         <select id="filtroLista"><option value="">Todos</option><option value="aguardando">Aguardando</option><option value="presente">Entraram</option><option value="nao_compareceu">Não compareceram</option><option value="divergente">Telefone diferente do link</option><option value="removido">Removidos</option></select>
       </div>
       <div class="tabela-rolagem"><table>
-        <thead><tr><th>Nome</th><th>Documento</th><th>Nasc.</th><th>Telefone</th><th>Tipo</th><th>Origem</th><th>Observação</th><th>Situação</th><th class="nao-imprime"></th></tr></thead>
+        <thead><tr><th>Nome</th><th>Documento</th><th>Nasc.</th><th>Telefone</th><th>Tipo</th><th>Enviado por</th><th>Observação</th><th>Situação</th><th class="nao-imprime"></th></tr></thead>
         <tbody>${itens.length ? itens.map((c) => `<tr>
           <td><b>${esc(c.nome)}</b>${c.telefone_divergente ? ` <span class="selo divergente" title="Telefone do cadastro: ${esc(fmtTel(c.telefone_informado))}">tel. diferente</span>` : ""}</td>
           <td class="mono">${esc(c.documento ? c.documento.tipo + " " + fmtDoc(c.documento) : "")}</td>
@@ -259,7 +259,7 @@ function renderLuaus() {
 }
 
 // ------------------------------------------------------------ Registro
-const ACAO_NOME = { inativar: "Inativado na portaria", cancelar_link: "Link excluído", cadastro: "Cadastro pelo link ou QR", link: "Link gerado", link_palco: "Link do palco (sorteio)", link_palco_colab: "Link do palco (colaborador)", link_hugo: "Link comercial", link_admin: "Link do administrativo", liberar: "Liberação na portaria", qr_lido: "QR lido (aguardando pagamento)", taxa_ate: "Horário do open bar alterado", recuperar_ingresso: "Ingresso recuperado", desfazer: "Liberação desfeita", fechar_luau: "Data encerrada", cadastro_manual: "Cadastro manual", remover_da_lista: "Removido da lista", editar_pessoa: "Pessoa editada", status_pessoa: "Status alterado", cota_palco: "Cota do palco", trocar_pin: "PIN criado/trocado", criar_evento: "Evento criado", editar_evento: "Evento configurado", evento_encerrado: "Evento encerrado" };
+const ACAO_NOME = { alterar_link: "Link alterado de tipo", inativar: "Inativado na portaria", cancelar_link: "Link excluído", cadastro: "Cadastro pelo link ou QR", link: "Link gerado", link_palco: "Link do palco (sorteio)", link_palco_colab: "Link do palco (colaborador)", link_hugo: "Link comercial", link_admin: "Link do administrativo", liberar: "Liberação na portaria", qr_lido: "QR lido (aguardando pagamento)", taxa_ate: "Horário do open bar alterado", recuperar_ingresso: "Ingresso recuperado", desfazer: "Liberação desfeita", fechar_luau: "Data encerrada", cadastro_manual: "Cadastro manual", remover_da_lista: "Removido da lista", editar_pessoa: "Pessoa editada", status_pessoa: "Status alterado", cota_palco: "Cota do palco", trocar_pin: "PIN criado/trocado", criar_evento: "Evento criado", editar_evento: "Evento configurado", evento_encerrado: "Evento encerrado" };
 function renderRegistro() {
   $("#conteudo").innerHTML = `
     <div class="cartao">

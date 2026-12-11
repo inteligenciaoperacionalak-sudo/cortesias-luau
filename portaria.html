@@ -60,7 +60,7 @@ function render() {
       ${cobrados.length ? `<div class="card"><div class="n">${moeda(r.taxa_recebida)}</div><div class="r">recebidos (${r.pagaram} pagaram)</div></div>` : ""}
     </div>
     <div class="cartao">
-      <div class="ferramentas"><input id="busca" placeholder="Buscar pelo nome…" value="${esc(busca)}" autocomplete="off"><button class="botao leve pequeno" id="atualizar">Atualizar</button><button class="botao leve pequeno" id="imprimir">Imprimir lista</button><button class="botao leve pequeno" id="exportar">Exportar Excel</button></div>
+      <div class="ferramentas"><input id="busca" placeholder="Buscar por nome, telefone ou documento…" value="${esc(busca)}" autocomplete="off"><button class="botao leve pequeno" id="atualizar">Atualizar</button><button class="botao leve pequeno" id="imprimir">Imprimir lista</button><button class="botao leve pequeno" id="exportar">Exportar Excel</button></div>
       <p class="pequeno">Peça o documento, confira <b>nome, data de nascimento e número</b> e só então libere. ${cobrados.length ? cobrados.map((t) => esc(t.nome) + ": receba R$ " + t.taxa + " antes de liberar").join("; ") + "." : ""} ${temSoOpenBar() ? (passouOpenBar() ? `<b>Já passou das ${esc(e.evento.taxa_ate)} (fim do open bar): quem é de taxa entra sem pagar.</b>` : `Open bar até ${esc(e.evento.taxa_ate)}; <b>depois disso, quem é de taxa entra sem pagar</b>.`) : ""} Não existe liberar sem clicar.</p>
       <ul class="lista" id="lista"></ul>
       <div class="so-imprime" id="impressao"></div>
@@ -79,7 +79,9 @@ function render() {
 }
 function renderLista() {
   const q = normBusca(busca.trim());
-  const itens = estado.lista.filter((c) => (!filtro || c.status === filtro) && (!q || c.nome_busca.includes(q)));
+  const dig = busca.replace(/\D/g, ""), qd = busca.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const acha = (c) => !q || c.nome_busca.includes(q) || (dig.length >= 3 && String(c.telefone || "").includes(dig)) || (qd.length >= 3 && /\d/.test(qd) && c.documento && String(c.documento.numero).includes(qd));
+  const itens = estado.lista.filter((c) => (!filtro || c.status === filtro) && acha(c));
   const ul = $("#lista");
   if (!itens.length) { ul.innerHTML = `<li><div class="info"><div class="det">${q ? "<b>Não consta</b> na lista desta data." : "Ninguém nesta lista."}</div></div></li>`; return; }
   ul.innerHTML = itens.map((c) => `
@@ -87,6 +89,7 @@ function renderLista() {
       <div class="info">
         <div class="nome">${esc(c.nome)} ${seloTipo(c)}</div>
         <div class="det">Nasc. <b>${esc(fmtData(c.nascimento))}</b> (${idade(c.nascimento)} anos) · ${esc(c.documento ? c.documento.tipo : "")} <b class="mono">${esc(fmtDoc(c.documento))}</b></div>
+        ${c.origem_nome ? `<div class="det">Cortesia enviada por: <b>${esc(c.origem_nome)}</b></div>` : ""}
         ${c.status === "presente" ? `<div class="det">Entrou às <b>${esc(fmtHora(c.liberado_em))}</b> (${esc(c.liberado_por_nome || c.liberado_por)})${c.taxa > 0 ? " · R$ " + c.taxa + (c.taxa_recebida ? " recebidos" : " NÃO recebidos") : ""}</div>` : ""}
         ${c.status === "nao_compareceu" ? `<div class="det">Não compareceu.</div>` : ""}
       </div>
