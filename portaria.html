@@ -89,7 +89,6 @@ function renderLista() {
       <div class="info">
         <div class="nome">${esc(c.nome)} ${seloTipo(c)}</div>
         <div class="det">Nasc. <b>${esc(fmtData(c.nascimento))}</b> (${idade(c.nascimento)} anos) · ${esc(c.documento ? c.documento.tipo : "")} <b class="mono">${esc(fmtDoc(c.documento))}</b></div>
-        ${c.origem_nome ? `<div class="det">Cortesia enviada por: <b>${esc(c.origem_nome)}</b></div>` : ""}
         ${c.status === "presente" ? `<div class="det">Entrou às <b>${esc(fmtHora(c.liberado_em))}</b> (${esc(c.liberado_por_nome || c.liberado_por)})${c.taxa > 0 ? " · R$ " + c.taxa + (c.taxa_recebida ? " recebidos" : " NÃO recebidos") : ""}</div>` : ""}
         ${c.status === "nao_compareceu" ? `<div class="det">Não compareceu.</div>` : ""}
       </div>
