@@ -66,12 +66,12 @@ const uuidOk = (v: unknown) => /^[0-9a-f-]{36}$/.test(String(v || ""));
 const dataOk = (v: unknown) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || "")) && !isNaN(Date.parse(String(v)));
 const horaOk = (v: unknown) => /^([01]\d|2[0-3]):[0-5]\d$/.test(String(v || ""));
 const limpa = (v: unknown, max = 80) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, max);
-const normBusca = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase();
+const normBusca = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase();
 const isoDia = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 const fmtData = (iso: string) => iso.slice(8, 10) + "/" + iso.slice(5, 7) + "/" + iso.slice(0, 4);
 const horaBahia = (iso: string) => new Date(iso).toLocaleTimeString("pt-BR", { timeZone: "America/Bahia", hour: "2-digit", minute: "2-digit" });
 const diaDaSemana = (iso: string) => new Date(iso + "T12:00:00Z").getUTCDay();
-const slugify = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 30);
+const slugify = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 30);
 function gerarToken(tamanho = 8): string {
   const arr = new Uint8Array(tamanho);
   crypto.getRandomValues(arr);
@@ -307,11 +307,6 @@ function lerTelefone(body: Record<string, unknown>): { telefone: string | null; 
   if (!String(body.telefone || "").replace(/\D/g, "")) return { telefone: null };
   const t = normTel(body.telefone);
   return t ? { telefone: t } : { telefone: null, erro: ERRO_TEL };
-}
-async function telefoneRepetido(ed: Edicao, telefone: string | null): Promise<boolean> {
-  if (!telefone) return false;
-  const { data } = await db.from("lu_links").select("id").eq("luau_id", ed.id).eq("telefone_destino", telefone).is("usado_em", null).gt("expira_em", new Date().toISOString()).limit(1);
-  return !!(data && data.length);
 }
 
 // ---------------------------------------------------------------- listas ---
@@ -693,7 +688,7 @@ Deno.serve(async (req: Request) => {
         usados = count || 0;
         if (usados >= aba.cota) return json({ erro: "A cota de " + aba.rotulo + " desta data acabou (" + aba.cota + " links)." }, 400);
       }
-      if (await telefoneRepetido(ed, telefone)) return json({ erro: "Esse número já recebeu um link que ainda não foi usado." }, 400);
+      // O mesmo WhatsApp pode receber vários links (ex.: 5 cortesias para um grupo); quem barra repetição é o cadastro (1 documento por data).
       const l = await gerarLink(ev, ed, quem.codigo, aba.id, aba.tipo, telefone, quem.codigo, limpa(body.nota, 80) || null, !!body.qr);
       if (!l) return json({ erro: "Não consegui gerar o link." }, 500);
       await log(ev, quem.codigo, "link", { link_id: l.id, aba: aba.rotulo, tipo: tipoDe(ev, aba.tipo).nome, telefone, via_qr: !!body.qr });
