@@ -55,6 +55,11 @@ function render() {
   if (D.casa) { $("[data-config]").onclick = () => location.href = "eventos.html?editar=" + encodeURIComponent(EVENTO); $("[data-eventos]").onclick = () => location.href = "eventos.html"; }
   ({ lista: renderLista, base: renderBase, links: renderLinks, luaus: renderLuaus, registro: renderRegistro })[aba]();
 }
+// Tipo escolhido no "Gerar link do administrativo" (mesmo formato de abas do Palco e do Coordenador)
+let advTipoCod = null;
+const advTipoSel = () => (T().some((t) => t.codigo === advTipoCod) ? advTipoCod : (advTipoCod = T()[0].codigo));
+const advTipoObj = () => T().find((t) => t.codigo === advTipoSel());
+const advBeneficio = () => { const t = advTipoObj(); return t.taxa > 0 ? `entrada pagando <b>R$ ${t.taxa}</b> de ${esc(t.nome.toLowerCase())} na portaria` : `entrada 100% gratuita${t.beneficio ? ", com " + esc(t.beneficio) : ""}`; };
 const opcoesTipo = () => T().map((t) => ({ v: t.codigo, n: t.nome + (t.taxa > 0 ? " (R$ " + t.taxa + ")" : " (grátis)") }));
 
 // ------------------------------------------------------------ Lista
@@ -186,15 +191,16 @@ function renderLinks() {
   const itens = D.links.filter((l) => !q || (l.telefone || "").includes(q));
   $("#conteudo").innerHTML = `
     <div class="cartao">
-      <h2>Gerar link do administrativo</h2>
-      <p class="pequeno">Para <b>${esc(D.evento.dia)} ${esc(D.luau_fmt)}</b>. Vale uma vez e vence no encerramento da data. Número é opcional (só para abrir a mensagem no WhatsApp).</p>
-      <div class="linha">
-        <div><label>Tipo</label><select id="advTipo">${opcoesTipo().map((o) => `<option value="${esc(o.v)}">${esc(o.n)}</option>`).join("")}</select></div>
-        <div><label>WhatsApp (opcional)</label><input id="advTel" type="tel" inputmode="numeric" placeholder="(73) 99999-9999"></div>
-        <div><label>Anotação (opcional)</label><input id="advNota" maxlength="80"></div>
-      </div>
+      ${T().length > 1 ? `<div class="abas nao-imprime">${T().map((t) => `<button class="${t.codigo === advTipoSel() ? "ativa" : ""}" data-advtipo="${esc(t.codigo)}">${esc(t.nome)}</button>`).join("")}</div>` : ""}
+      <h2>Enviar <span id="advTitulo">${esc(advTipoObj().nome)} ${seloTipo(advTipoObj())}</span></h2>
+      <p class="pequeno">Link do administrativo para <b>${esc(D.evento.dia)} ${esc(D.luau_fmt)}</b>, com <span id="advBenef">${advBeneficio()}</span>. Vale uma vez e vence no encerramento da data.</p>
+      <select id="advTipo" style="display:none">${opcoesTipo().map((o) => `<option value="${esc(o.v)}" ${o.v === advTipoSel() ? "selected" : ""}>${esc(o.n)}</option>`).join("")}</select>
+      <label>WhatsApp da pessoa (opcional — só para abrir a mensagem pronta)</label>
+      <input id="advTel" type="tel" inputmode="numeric" placeholder="(73) 99999-9999">
+      <label>Anotação (opcional — ex.: nome, função, parceiro)</label>
+      <input id="advNota" maxlength="80">
       <div id="advErro" class="aviso erro oculto"></div>
-      <div class="linha" style="margin-top:10px"><button class="botao amarelo" id="advCopiar">Gerar e copiar link</button><button class="botao verde" id="advWhats">Gerar e abrir no WhatsApp</button><button class="botao" id="advQr">Gerar QR Code</button></div>
+      <div class="linha" style="margin-top:12px"><button class="botao amarelo" id="advCopiar">Gerar e copiar link</button><button class="botao verde" id="advWhats">Gerar e abrir no WhatsApp</button><button class="botao" id="advQr">Gerar QR Code</button></div>
       <div id="advBox" class="oculto"></div>
     </div>
     <div class="cartao">
@@ -223,6 +229,14 @@ function renderLinks() {
     } catch (x) { erro.textContent = x.message; erro.classList.remove("oculto"); }
   };
   $$("[data-copiar]").forEach((b) => b.onclick = () => copiarTexto(linkCadastro(b.dataset.copiar), "Link copiado."));
+  // Abas de tipo: troca só o tipo escolhido, sem apagar o que já foi digitado
+  $$("[data-advtipo]").forEach((b) => b.onclick = () => {
+    advTipoCod = b.dataset.advtipo;
+    $("#advTipo").value = advTipoCod;
+    $$("[data-advtipo]").forEach((x) => x.classList.toggle("ativa", x === b));
+    $("#advTitulo").innerHTML = esc(advTipoObj().nome) + " " + seloTipo(advTipoObj());
+    $("#advBenef").innerHTML = advBeneficio();
+  });
   $("#advCopiar").onclick = () => gerarAdm(false);
   $("#advWhats").onclick = () => gerarAdm(true);
   const gerarQrAdm = async (tipoQr) => {
