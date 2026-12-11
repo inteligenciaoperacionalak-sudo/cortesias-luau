@@ -1,6 +1,6 @@
 // Cortesias Tôa Tôa — comum às páginas: API, evento, PIN, máscaras, utilidades
 const API = "https://wughmiprdbycsmkjsslj.supabase.co/functions/v1/luau/api";
-const STATUS_NOME = { aguardando: "Aguardando", presente: "Entrou", nao_compareceu: "Não compareceu", removido: "Removido", enviado: "Enviado", usado: "Usado", expirado: "Vencido", ativo: "Ativo", inativo: "Inativo" };
+const STATUS_NOME = { aguardando: "Aguardando", presente: "Entrou", nao_compareceu: "Não compareceu", removido: "Removido", enviado: "Enviado", usado: "Usado", expirado: "Vencido", cancelado: "Excluído", ativo: "Ativo", inativo: "Inativo" };
 // Selo colorido de um tipo de cortesia (a cor vem da configuração do evento)
 const seloTipo = (o) => `<span class="selo cor-${esc(o.cor || "areia")}">${esc(o.tipo_nome || o.nome || "")}</span>`;
 const PARAMS = new URLSearchParams(location.search);
@@ -241,7 +241,8 @@ function mostrarQr(link, opcoes = {}) {
       const r = await api("/situacao/" + link.token);
       if (!ativo) return;
       if (r.status === "usado") return concluido(r);
-      if (r.status === "expirado") { $("#qrSituacao", fundo).innerHTML = `<span style="color:var(--vermelho, #c0392b)">Este QR venceu. Gere outro.</span>`; return; }
+      if (r.status === "cancelado") { $("#qrSituacao", fundo).innerHTML = `<span style="color:var(--vermelho, #c0392b)">Este link foi excluído.</span>`; return; }
+  if (r.status === "expirado") { $("#qrSituacao", fundo).innerHTML = `<span style="color:var(--vermelho, #c0392b)">Este QR venceu. Gere outro.</span>`; return; }
     } catch { /* sem internet: tenta de novo */ }
     setTimeout(consultar, 3000);
   };

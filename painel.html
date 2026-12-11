@@ -5,15 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Painel · Cortesias Tôa Tôa</title>
 <link rel="preconnect" href="https://wughmiprdbycsmkjsslj.supabase.co" crossorigin>
-<link rel="stylesheet" href="comum.css?v=20261211a">
+<link rel="stylesheet" href="comum.css?v=20261211c">
 </head>
 <body>
 <header class="topo"></header>
 <div class="faixa"></div>
 <main></main>
-<script src="comum.js?v=20261211a"></script>
-<script src="xlsx.js?v=20261211a"></script>
-<script src="qrcode.js?v=20261211a"></script>
+<script src="comum.js?v=20261211c"></script>
+<script src="xlsx.js?v=20261211c"></script>
+<script src="qrcode.js?v=20261211c"></script>
 <script>
 // Painel do evento (quem administra o evento; a diretoria vê a base inteira de todos os eventos)
 montarTopo("Painel", "");
@@ -259,7 +259,7 @@ function renderLuaus() {
 }
 
 // ------------------------------------------------------------ Registro
-const ACAO_NOME = { cadastro: "Cadastro pelo link ou QR", link: "Link gerado", link_palco: "Link do palco (sorteio)", link_palco_colab: "Link do palco (colaborador)", link_hugo: "Link comercial", link_admin: "Link do administrativo", liberar: "Liberação na portaria", qr_lido: "QR lido (aguardando pagamento)", taxa_ate: "Horário do open bar alterado", recuperar_ingresso: "Ingresso recuperado", desfazer: "Liberação desfeita", fechar_luau: "Data encerrada", cadastro_manual: "Cadastro manual", remover_da_lista: "Removido da lista", editar_pessoa: "Pessoa editada", status_pessoa: "Status alterado", cota_palco: "Cota do palco", trocar_pin: "PIN criado/trocado", criar_evento: "Evento criado", editar_evento: "Evento configurado", evento_encerrado: "Evento encerrado" };
+const ACAO_NOME = { inativar: "Inativado na portaria", cancelar_link: "Link excluído", cadastro: "Cadastro pelo link ou QR", link: "Link gerado", link_palco: "Link do palco (sorteio)", link_palco_colab: "Link do palco (colaborador)", link_hugo: "Link comercial", link_admin: "Link do administrativo", liberar: "Liberação na portaria", qr_lido: "QR lido (aguardando pagamento)", taxa_ate: "Horário do open bar alterado", recuperar_ingresso: "Ingresso recuperado", desfazer: "Liberação desfeita", fechar_luau: "Data encerrada", cadastro_manual: "Cadastro manual", remover_da_lista: "Removido da lista", editar_pessoa: "Pessoa editada", status_pessoa: "Status alterado", cota_palco: "Cota do palco", trocar_pin: "PIN criado/trocado", criar_evento: "Evento criado", editar_evento: "Evento configurado", evento_encerrado: "Evento encerrado" };
 function renderRegistro() {
   $("#conteudo").innerHTML = `
     <div class="cartao">

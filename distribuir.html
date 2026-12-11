@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Distribuir cortesias · Cortesias Tôa Tôa</title>
 <link rel="preconnect" href="https://wughmiprdbycsmkjsslj.supabase.co" crossorigin>
-<link rel="stylesheet" href="comum.css?v=20261211a">
+<link rel="stylesheet" href="comum.css?v=20261211c">
 <style>
 .so-imprime{display:none}
 @media print{ .so-imprime{display:block} #listaEv li{break-inside:avoid} }
@@ -15,8 +15,8 @@
 <header class="topo"></header>
 <div class="faixa"></div>
 <main class="estreito"></main>
-<script src="comum.js?v=20261211a"></script>
-<script src="qrcode.js?v=20261211a"></script>
+<script src="comum.js?v=20261211c"></script>
+<script src="qrcode.js?v=20261211c"></script>
 <script>
 // Tela de quem distribui cortesias (no Luau: Palco e Coordenador Comercial). As abas, cotas e tipos vêm da configuração do evento.
 montarTopo("Distribuir cortesias", "");
@@ -78,7 +78,7 @@ function render() {
           <div class="info"><div class="nome">${destinoLink(l)}</div>
           <div class="det">${esc(fmtDataHora(l.criado_em))}${l.nota ? " · " + esc(l.nota) : ""}${l.usado_em ? " · cadastrou " + esc(fmtDataHora(l.usado_em)) : ""}</div></div>
           <span class="selo ${l.status}">${STATUS_NOME[l.status]}</span>
-          ${l.status === "enviado" && l.telefone ? `<button class="botao leve pequeno" data-reenviar="${l.token}">Reenviar</button>` : ""}${l.status === "enviado" ? `<button class="botao leve pequeno" data-copiar="${l.token}">Copiar link</button><button class="botao leve pequeno" data-qr="${l.token}">Mostrar QR</button>` : ""}
+          ${l.status === "enviado" && l.telefone ? `<button class="botao leve pequeno" data-reenviar="${l.token}">Reenviar</button>` : ""}${l.status === "enviado" ? `<button class="botao leve pequeno" data-copiar="${l.token}">Copiar link</button><button class="botao leve pequeno" data-qr="${l.token}">Mostrar QR</button><button class="botao leve pequeno" style="color:var(--vermelho);border-color:var(--vermelho)" data-excluir="${l.id}">Excluir</button>` : ""}
         </li>`).join("")}</ul>` : `<p class="pequeno">Nenhum link enviado ainda nesta data.</p>`}
     </div>`;
   $("#tel").value = tel; $("#nota").value = nota;
@@ -90,6 +90,16 @@ function render() {
   $$("[data-copiar]").forEach((b) => b.onclick = () => copiarTexto(linkCadastro(b.dataset.copiar), "Link copiado."));
   $$("[data-qr]").forEach((b) => b.onclick = () => mostrarQr(a.links.find((l) => l.token === b.dataset.qr), { aoFechar: carregar }));
   $$("[data-reenviar]").forEach((b) => b.onclick = () => { const l = a.links.find((x) => x.token === b.dataset.reenviar); window.open(urlWhats(l.telefone, mensagemWhats(l)), "_blank"); });
+  // Excluir link enviado e ainda não usado: o link deixa de funcionar e volta para a cota
+  $$("[data-excluir]").forEach((b) => b.onclick = async () => {
+    const l = a.links.find((x) => x.id === b.dataset.excluir);
+    const quem = l.telefone ? fmtTel(l.telefone) : l.nota || "este link";
+    if (!(await confirmar("Excluir o link de " + quem + "? Ele para de funcionar" + (a.cota !== null ? " e volta 1 para a sua cota." : ".")))) return;
+    b.disabled = true;
+    try { await api("/distribuir/cancelar", { method: "POST", body: { link_id: l.id } }); toast("Link excluído."); }
+    catch (e) { toast(e.message, true); }
+    carregar();
+  });
 }
 
 function renderLista() {

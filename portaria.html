@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Portaria · Cortesias Tôa Tôa</title>
 <link rel="preconnect" href="https://wughmiprdbycsmkjsslj.supabase.co" crossorigin>
-<link rel="stylesheet" href="comum.css?v=20261211a">
+<link rel="stylesheet" href="comum.css?v=20261211c">
 <style>
 .so-imprime{display:none}
 @media print{
@@ -24,9 +24,9 @@
 <header class="topo"></header>
 <div class="faixa"></div>
 <main></main>
-<script src="comum.js?v=20261211a"></script>
-<script src="jsqr.js?v=20261211a"></script>
-<script src="xlsx.js?v=20261211a"></script>
+<script src="comum.js?v=20261211c"></script>
+<script src="jsqr.js?v=20261211c"></script>
+<script src="xlsx.js?v=20261211c"></script>
 <script>
 montarTopo("Portaria", "");
 let estado = null, busca = "", filtro = "";
@@ -95,6 +95,7 @@ function renderLista() {
           ? `<button class="botao laranja" data-liberar="${c.id}" data-taxa="1">Recebi R$ ${c.taxa} · Liberar</button>`
           : `<button class="botao verde" data-liberar="${c.id}">${c.taxa > 0 ? "Liberar sem taxa (após " + esc(estado.evento.taxa_ate) + ")" : "Liberar entrada"}</button>`) : ""}
         ${c.status === "presente" ? `<button class="botao leve pequeno" data-desfazer="${c.id}">Desfazer</button>` : ""}
+        ${c.status === "aguardando" && estado.pode_inativar ? `<button class="botao leve pequeno" style="color:var(--vermelho);border-color:var(--vermelho)" data-inativar="${c.id}">Inativar</button>` : ""}
       </div>
     </li>`).join("");
   $$("[data-liberar]").forEach((b) => b.onclick = async () => {
@@ -105,6 +106,19 @@ function renderLista() {
       // Fluidez: marca na hora e atualiza os números em segundo plano
       const c = estado.lista.find((x) => x.id === b.dataset.liberar);
       if (c) { c.status = "presente"; c.liberado_em = res.liberado_em; c.liberado_por_nome = window.EU ? window.EU.usuario.nome : ""; c.taxa_recebida = !!b.dataset.taxa && !res.sem_taxa; renderLista(); }
+      carregar().catch(() => {});
+    } catch (e) { toast(e.message, true); b.disabled = false; }
+  });
+  // Inativar: some da lista (fica no painel e no registro da diretoria)
+  $$("[data-inativar]").forEach((b) => b.onclick = async () => {
+    const c = estado.lista.find((x) => x.id === b.dataset.inativar);
+    const f = await modalForm("Inativar " + c.nome + "? Sai da lista e o QR dela deixa de valer. Fica registrado para a diretoria.", [{ id: "motivo", label: "Motivo (opcional)", tipo: "textarea" }], "Inativar");
+    if (!f) return;
+    b.disabled = true;
+    try {
+      await api("/portaria/inativar", { method: "POST", body: { cadastro_id: c.id, motivo: f.motivo || "" } });
+      toast(c.nome + " inativado(a).");
+      estado.lista = estado.lista.filter((x) => x.id !== c.id); renderLista();
       carregar().catch(() => {});
     } catch (e) { toast(e.message, true); b.disabled = false; }
   });

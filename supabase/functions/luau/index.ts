@@ -47,7 +47,7 @@ type Evento = {
 type Login = { id: string; nome: string; prefixo: string; pin_hash: string | null; casa: boolean };
 type Edicao = { id: string; evento_id: string; data: string; status: string; aberto_em: string; fechado_em: string | null; fechado_por: string | null };
 type Pessoa = { id: string; cpf: string | null; rg: string | null; nome: string; nome_busca: string; telefone: string; nascimento: string; status: string; criado_em: string; atualizado_em: string };
-type Link = { id: string; token: string; luau_id: string; evento_id: string; origem: string; aba: string | null; tipo: string; telefone_destino: string | null; nota: string | null; gerado_por: string; criado_em: string; expira_em: string; usado_em: string | null; cadastro_id: string | null; via_qr: boolean };
+type Link = { id: string; token: string; luau_id: string; evento_id: string; origem: string; aba: string | null; tipo: string; telefone_destino: string | null; nota: string | null; gerado_por: string; criado_em: string; expira_em: string; usado_em: string | null; cadastro_id: string | null; via_qr: boolean; cancelado_em: string | null; cancelado_por: string | null };
 type Cadastro = { id: string; luau_id: string; evento_id: string; pessoa_id: string; link_id: string | null; origem: string; tipo: string; observacao: string | null; telefone_informado: string; telefone_divergente: boolean; status: string; liberado_em: string | null; liberado_por: string | null; taxa_recebida: boolean; desfeito_em: string | null; desfeito_por: string | null; criado_em: string; taxa_valor: number | null; entrada_token: string | null };
 type Quem = { codigo: string; nome: string; casa: boolean; abas: Aba[]; lista: string; portaria: boolean; admin: boolean };
 
@@ -219,6 +219,8 @@ function bloqueio(ev: Evento, ed: Edicao): string | null {
 
 // ---------------------------------------------------------------- login ---
 const confere = async (l: Login, pin: string) => !!l.pin_hash && (await sha256(l.prefixo + pin)) === l.pin_hash;
+// Inativar nomes na portaria: diretoria/administrativo e quem distribui cortesias e opera a portaria (Coordenador). O porteiro não.
+const podeInativar = (q: Quem) => q.admin || (q.portaria && q.abas.length > 0);
 const quemCasa = (codigo: string, nome: string, abas: Aba[] = []): Quem => ({ codigo, nome, casa: true, abas, lista: "completa", portaria: true, admin: true });
 async function autenticar(req: Request, ev: Evento): Promise<Quem | null> {
   const codigo = req.headers.get("x-usuario") || req.headers.get("x-perfil") || "";
@@ -266,6 +268,7 @@ async function pinEmUso(pin: string, exceto: string | null): Promise<string | nu
 // --------------------------------------------------------- links e textos ---
 function statusLink(l: Link): string {
   if (l.usado_em) return "usado";
+  if (l.cancelado_em) return "cancelado";
   if (Date.parse(l.expira_em) < Date.now()) return "expirado";
   return "enviado";
 }
@@ -585,6 +588,7 @@ Deno.serve(async (req: Request) => {
       const st = statusLink(lk);
       if (st === "usado") return json({ erro: "Este link já foi usado." }, 400);
       if (st === "expirado") return json({ erro: "Este link venceu. Peça um novo." }, 400);
+      if (st === "cancelado") return json({ erro: "Este link foi cancelado por quem enviou. Peça um novo." }, 400);
       const ed = await edicaoDe(ev);
       const bloq = bloqueio(ev, ed);
       if (bloq) return json({ erro: bloq }, 400);
@@ -627,8 +631,8 @@ Deno.serve(async (req: Request) => {
         ? await db.from("lu_cadastros").update(dadosCad).eq("id", ja.id).select("*").single()
         : await db.from("lu_cadastros").insert(dadosCad).select("*").single();
       if (ec || !cad) return json({ erro: "Não consegui colocar seu nome na lista. Tente de novo." }, 500);
-      const { data: marcado } = await db.from("lu_links").update({ usado_em: agora, cadastro_id: cad.id }).eq("id", lk.id).is("usado_em", null).select("id");
-      if (!marcado || !marcado.length) { await db.from("lu_cadastros").delete().eq("id", cad.id); return json({ erro: "Este link acabou de ser usado por outra pessoa." }, 400); }
+      const { data: marcado } = await db.from("lu_links").update({ usado_em: agora, cadastro_id: cad.id }).eq("id", lk.id).is("usado_em", null).is("cancelado_em", null).select("id");
+      if (!marcado || !marcado.length) { await db.from("lu_cadastros").delete().eq("id", cad.id); return json({ erro: "Este link acabou de ser usado ou foi cancelado." }, 400); }
       await log(ev, "publico", "cadastro", { cadastro_id: cad.id, origem: lk.origem, tipo: lk.tipo, divergente, juntou, via_qr: !!lk.via_qr });
       const ing = ingressoDe(ev, cad as Cadastro, pes, ed.data);
       return json({ ok: true, nome: pes.nome, evento: ev.nome, tipo: lk.tipo, tipo_nome: ing.tipo_nome, taxa: taxaValor, luau: ed.data, luau_fmt: ing.luau_fmt, dia: ing.dia, documento: docDe(pes), ingresso: ing });
@@ -665,7 +669,7 @@ Deno.serve(async (req: Request) => {
 
     // ------------------------------------------------------ distribuir links ---
     if (p === "/api/distribuir" && req.method === "GET") {
-      const { data: ls } = quem.abas.length ? await db.from("lu_links").select("*").eq("luau_id", ed.id).eq("origem", quem.codigo).order("criado_em", { ascending: false }) : { data: [] };
+      const { data: ls } = quem.abas.length ? await db.from("lu_links").select("*").eq("luau_id", ed.id).eq("origem", quem.codigo).is("cancelado_em", null).order("criado_em", { ascending: false }) : { data: [] };
       const links = ((ls || []) as Link[]).map((l) => linkSaida(l, ev, ed.data));
       return json({
         evento: info(), bloqueio: BLOQ,
@@ -684,7 +688,7 @@ Deno.serve(async (req: Request) => {
       if (erro) return json({ erro }, 400);
       let usados = 0;
       if (aba.cota !== null) {
-        const { count } = await db.from("lu_links").select("id", { count: "exact", head: true }).eq("luau_id", ed.id).eq("origem", quem.codigo).eq("aba", aba.id);
+        const { count } = await db.from("lu_links").select("id", { count: "exact", head: true }).eq("luau_id", ed.id).eq("origem", quem.codigo).eq("aba", aba.id).is("cancelado_em", null);
         usados = count || 0;
         if (usados >= aba.cota) return json({ erro: "A cota de " + aba.rotulo + " desta data acabou (" + aba.cota + " links)." }, 400);
       }
@@ -693,6 +697,21 @@ Deno.serve(async (req: Request) => {
       if (!l) return json({ erro: "Não consegui gerar o link." }, 500);
       await log(ev, quem.codigo, "link", { link_id: l.id, aba: aba.rotulo, tipo: tipoDe(ev, aba.tipo).nome, telefone, via_qr: !!body.qr });
       return json({ ok: true, link: linkSaida(l, ev, ed.data), restantes: aba.cota === null ? null : Math.max(0, aba.cota - usados - 1) });
+    }
+
+    // Excluir um link enviado e ainda não usado (volta para a cota). Só o dono do link ou quem administra o evento.
+    if (p === "/api/distribuir/cancelar" && req.method === "POST") {
+      if (!uuidOk(body.link_id)) return json({ erro: "Link não informado." }, 400);
+      const { data: l } = await db.from("lu_links").select("*").eq("id", String(body.link_id)).eq("luau_id", ed.id).maybeSingle();
+      if (!l) return json({ erro: "Link não encontrado nesta data." }, 404);
+      const lk = l as Link;
+      if (lk.origem !== quem.codigo && !quem.admin) return json({ erro: "Esse link não é seu." }, 403);
+      if (lk.usado_em) return json({ erro: "Esse link já foi usado no cadastro e não pode ser excluído." }, 400);
+      if (lk.cancelado_em) return json({ ok: true });
+      const { data: feito } = await db.from("lu_links").update({ cancelado_em: agora, cancelado_por: quem.codigo }).eq("id", lk.id).is("usado_em", null).is("cancelado_em", null).select("id");
+      if (!feito || !feito.length) return json({ erro: "Esse link acabou de ser usado no cadastro." }, 400);
+      await log(ev, quem.codigo, "cancelar_link", { link_id: lk.id, aba: lk.aba, tipo: tipoDe(ev, lk.tipo).nome, telefone: lk.telefone_destino, nota: lk.nota });
+      return json({ ok: true });
     }
 
     // Lista para consulta (resumida: sem documento, nascimento, telefone ou observação)
@@ -710,7 +729,7 @@ Deno.serve(async (req: Request) => {
     if (p.startsWith("/api/portaria/") && !quem.portaria) return json({ erro: "Você não opera a portaria deste evento." }, 403);
     if (p === "/api/portaria/lista" && req.method === "GET") {
       const lista = await listaDe(ev, ed);
-      return json({ evento: info(), bloqueio: BLOQ, resumo: resumoLista(ev, lista), lista: lista.map((c) => ({ id: c.id, nome: c.nome, nome_busca: c.nome_busca, nascimento: c.nascimento, documento: c.documento, tipo: c.tipo, tipo_nome: c.tipo_nome, cor: c.cor, taxa: c.taxa, so_open_bar: c.so_open_bar, status: c.status, liberado_em: c.liberado_em, liberado_por: c.liberado_por, liberado_por_nome: c.liberado_por_nome, taxa_recebida: c.taxa_recebida })) });
+      return json({ evento: info(), bloqueio: BLOQ, pode_inativar: podeInativar(quem), resumo: resumoLista(ev, lista), lista: lista.map((c) => ({ id: c.id, nome: c.nome, nome_busca: c.nome_busca, nascimento: c.nascimento, documento: c.documento, tipo: c.tipo, tipo_nome: c.tipo_nome, cor: c.cor, taxa: c.taxa, so_open_bar: c.so_open_bar, status: c.status, liberado_em: c.liberado_em, liberado_por: c.liberado_por, liberado_por_nome: c.liberado_por_nome, taxa_recebida: c.taxa_recebida })) });
     }
     if (p === "/api/portaria/liberar" && req.method === "POST") {
       if (BLOQ) return json({ erro: BLOQ }, 400);
@@ -748,7 +767,7 @@ Deno.serve(async (req: Request) => {
         return json({ resultado: "outro_luau", mensagem: "Este ingresso é de " + (outro ? fmtData((outro as { data: string }).data) : "outra data") + ".", ...dados });
       }
       if (cc.status === "presente") return json({ resultado: "ja_entrou", mensagem: "Já entrou às " + horaBahia(cc.liberado_em!) + ".", liberado_em: cc.liberado_em, ...dados });
-      if (cc.status !== "aguardando") return json({ resultado: "cancelado", mensagem: cc.status === "removido" ? "Cortesia cancelada pelo administrativo." : "Cortesia não vale mais (" + cc.status + ").", ...dados });
+      if (cc.status !== "aguardando") return json({ resultado: "cancelado", mensagem: cc.status === "removido" ? "Cortesia inativada: não vale mais." : "Cortesia não vale mais (" + cc.status + ").", ...dados });
       if (BLOQ) return json({ erro: BLOQ }, 400);
       const semTaxa = dados.taxa > 0 && !cobraAgora(ev, tC, ed.data);
       if (dados.taxa > 0 && !semTaxa) {
@@ -759,6 +778,17 @@ Deno.serve(async (req: Request) => {
       if (!feito || !feito.length) return json({ resultado: "ja_entrou", mensagem: "Acabou de ser liberado em outro aparelho.", ...dados });
       await log(ev, quem.codigo, "liberar", { cadastro_id: cc.id, tipo: cc.tipo, taxa_recebida: false, via: "qr", sem_taxa: semTaxa });
       return json({ resultado: "liberado", mensagem: semTaxa ? "Liberado sem cobrança (passou do horário)." : "Liberado.", sem_taxa: semTaxa, liberado_em: agora, ...dados, taxa: semTaxa ? 0 : dados.taxa });
+    }
+    // Inativar quem ainda não entrou: sai da lista da portaria; a diretoria vê no painel (status Removido) e no registro
+    if (p === "/api/portaria/inativar" && req.method === "POST") {
+      if (!podeInativar(quem)) return json({ erro: "Você não pode inativar nomes da lista." }, 403);
+      if (!uuidOk(body.cadastro_id)) return json({ erro: "Cadastro não informado." }, 400);
+      const motivo = limpa(body.motivo, 200) || null;
+      const { data } = await db.from("lu_cadastros").update({ status: "removido", desfeito_em: agora, desfeito_por: quem.codigo }).eq("id", String(body.cadastro_id)).eq("luau_id", ed.id).eq("status", "aguardando").select("id,pessoa_id,tipo");
+      if (!data || !data.length) return json({ erro: "Só dá para inativar quem ainda não entrou." }, 400);
+      const { data: pp } = await db.from("lu_pessoas").select("nome").eq("id", data[0].pessoa_id).maybeSingle();
+      await log(ev, quem.codigo, "inativar", { cadastro_id: data[0].id, nome: pp ? (pp as { nome: string }).nome : "", tipo: tipoDe(ev, data[0].tipo).nome, motivo });
+      return json({ ok: true });
     }
     if (p === "/api/portaria/desfazer" && req.method === "POST") {
       if (!uuidOk(body.cadastro_id)) return json({ erro: "Cadastro não informado." }, 400);
@@ -899,7 +929,7 @@ Deno.serve(async (req: Request) => {
       return json({
         evento: info(), bloqueio: BLOQ, casa: quem.casa, eu: { codigo: quem.codigo, nome: quem.nome },
         luau: ed.data, luau_fmt: fmtData(ed.data), luau_status: ed.status,
-        cotas: ev.usuarios.flatMap((u) => (u.abas || []).filter((a) => a.cota !== null).map((a) => ({ usuario: u.nome, aba: a.rotulo, cota: a.cota, usados: ((links.data || []) as Link[]).filter((l) => l.luau_id === ed.id && l.origem === u.codigo && l.aba === a.id).length }))),
+        cotas: ev.usuarios.flatMap((u) => (u.abas || []).filter((a) => a.cota !== null).map((a) => ({ usuario: u.nome, aba: a.rotulo, cota: a.cota, usados: ((links.data || []) as Link[]).filter((l) => l.luau_id === ed.id && l.origem === u.codigo && l.aba === a.id && !l.cancelado_em).length }))),
         lista: listaAtual, resumo: resumoLista(ev, listaAtual), luaus: edicoesSaida, pessoas: base,
         links: ((links.data || []) as Link[]).map((l) => linkSaida(l, ev, edPorId.get(l.luau_id)?.data || ed.data)),
         log: ((logs.data || []) as { perfil: string }[]).map((l) => ({ ...l, quem_nome: nomeDe(ev, l.perfil) })),

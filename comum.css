@@ -62,7 +62,7 @@ textarea{min-height:70px;resize:vertical}
 .selo.normal{background:var(--laranja);border-color:var(--laranja);color:#fff}
 .selo.presente{background:var(--verde);border-color:var(--verde);color:#fff}
 .selo.aguardando{background:var(--branco);border-color:var(--marinho);color:var(--marinho)}
-.selo.nao_compareceu,.selo.expirado,.selo.removido{background:#fbe9e8;border-color:var(--vermelho);color:var(--vermelho)}
+.selo.nao_compareceu,.selo.expirado,.selo.removido,.selo.cancelado{background:#fbe9e8;border-color:var(--vermelho);color:var(--vermelho)}
 .selo.usado{background:var(--verde);border-color:var(--verde);color:#fff}
 .selo.enviado{background:var(--branco);border-color:var(--laranja);color:var(--laranja)}
 .selo.inativo{background:#eee;border-color:#ccc;color:#666}
