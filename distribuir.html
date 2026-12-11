@@ -24,7 +24,8 @@ let estado = null, lista = null, aba = null, busca = "", filtro = "";
 
 async function carregar() {
   estado = await api("/distribuir");
-  if (estado.usuario.lista !== "nao") lista = await api("/lista");
+  // Quem também opera a portaria (Coordenador) usa a lista da portaria: dá para buscar por telefone e documento
+  if (estado.usuario.lista !== "nao") lista = estado.usuario.portaria ? await api("/portaria/lista") : await api("/lista");
   if (!aba || (aba !== "lista" && !estado.abas.some((a) => a.id === aba))) aba = estado.abas.length ? estado.abas[0].id : "lista";
   render();
 }
@@ -125,7 +126,7 @@ function renderLista() {
         <div class="card btn ${filtro === "aguardando" ? "ativo" : ""}" data-f="aguardando"><div class="n">${r.aguardando}</div><div class="r">ainda não entraram</div></div>
         <div class="card btn destaque ${filtro === "presente" ? "ativo" : ""}" data-f="presente"><div class="n">${r.presentes}</div><div class="r">entraram</div></div>
       </div>
-      <div class="ferramentas"><input id="busca" placeholder="Buscar pelo nome…" value="${esc(busca)}" autocomplete="off"><button class="botao leve pequeno" id="atualizar">Atualizar</button><button class="botao leve pequeno" id="imprimir">Imprimir lista</button></div>
+      <div class="ferramentas"><input id="busca" placeholder="${estado.usuario.portaria ? "Buscar por nome, telefone ou documento…" : "Buscar pelo nome…"}" value="${esc(busca)}" autocomplete="off"><button class="botao leve pequeno" id="atualizar">Atualizar</button><button class="botao leve pequeno" id="imprimir">Imprimir lista</button></div>
       <ul class="lista" id="listaEv"></ul>
     </div>`;
   $$("[data-f]").forEach((c) => c.onclick = () => { filtro = c.dataset.f; renderLista(); });
@@ -139,11 +140,13 @@ function renderLista() {
 }
 function itensLista() {
   const q = normBusca(busca.trim());
-  const itens = lista.lista.filter((c) => (!filtro || c.status === filtro) && (!q || c.nome_busca.includes(q)));
+  const dig = busca.replace(/\D/g, ""), qd = busca.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const acha = (c) => !q || c.nome_busca.includes(q) || (dig.length >= 3 && String(c.telefone || "").includes(dig)) || (qd.length >= 3 && /\d/.test(qd) && c.documento && String(c.documento.numero).includes(qd));
+  const itens = lista.lista.filter((c) => (!filtro || c.status === filtro) && acha(c));
   $("#listaEv").innerHTML = itens.length ? itens.map((c) => `
     <li class="${c.status}">
       <div class="info"><div class="nome">${esc(c.nome)} ${seloTipo(c)}</div>
-      <div class="det">${esc(c.origem_nome)}${c.status === "presente" ? " · entrou às <b>" + esc(fmtHora(c.liberado_em)) + "</b>" : ""}</div></div>
+      <div class="det">${esc(c.origem_nome || "")}${c.status === "presente" ? " · entrou às <b>" + esc(fmtHora(c.liberado_em)) + "</b>" : ""}</div></div>
       <span class="selo ${c.status}">${STATUS_NOME[c.status]}</span>
     </li>`).join("") : `<li><div class="info"><div class="det">${q ? "<b>Não consta</b> na lista." : "Ninguém nesta lista ainda."}</div></div></li>`;
 }
