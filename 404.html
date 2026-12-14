@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="robots" content="noindex">
+<title>Redirecionando...</title>
+<script>
+(function(){
+  var REPO = "cortesias-luau";
+  var NOVO = "https://akira-evolution.github.io/" + REPO;
+  var p = location.pathname;
+  var i = p.indexOf("/" + REPO);
+  var resto = i >= 0 ? p.substring(i + REPO.length + 1) : "/";
+  if (!resto) resto = "/";
+  location.replace(NOVO + resto + location.search + location.hash);
+})();
+</script>
+<noscript><meta http-equiv="refresh" content="0; url=https://akira-evolution.github.io/cortesias-luau/"></noscript>
+</head><body style="font-family:sans-serif;padding:2em">
+Este sistema mudou de endereço. Redirecionando...
+<a href="https://akira-evolution.github.io/cortesias-luau/">Clique aqui se não for redirecionado.</a>
+</body></html>
